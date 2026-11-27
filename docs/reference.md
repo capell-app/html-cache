@@ -37,6 +37,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `packages/html-cache/database/migrations/2026_11_02_000001_create_html_cache_model_withdrawals_table.php`
 - `packages/html-cache/database/migrations/2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table.php`
 - `packages/html-cache/database/migrations/2026_11_12_000001_grant_html_cache_permissions_to_default_roles.php`
+- `packages/html-cache/database/migrations/2026_11_27_000001_create_html_cache_private_route_purges_table.php`
 
 ### Models
 
@@ -44,6 +45,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `HtmlCacheDependencyTrackingEpoch`
 - `HtmlCacheGenerationRun`
 - `HtmlCacheModelWithdrawal`
+- `HtmlCachePrivateRoutePurge`
 - `StaleCachedUrl`
 
 ### Filament classes
@@ -104,6 +106,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `BuildHtmlCacheUrlRowsAction`
 - `DeleteCachedUrlArtefactsAction`
 - `DeletePageCacheAction`
+- `DeliverPrivateRoutePurgesAction`
 - `DisableGlobalMaintenanceAction`
 - `DisableSiteMaintenanceOverrideAction`
 - `DrainEdgeCachePurgeQueueAction`
@@ -146,6 +149,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `ResolveEdgeCacheTagsAction`
 - `ResolveHtmlCachePageUrlAction`
 - `RetireCachedUrlAction`
+- `RetirePrivateApplicationRoutesAction`
 - `ScheduleOriginStaleCachedUrlRefreshAction`
 - `SelectStaleHtmlCacheCandidatesAction`
 - `WithdrawCachedHtmlForOpenedAccessAreasAction`
@@ -180,6 +184,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `MaintenanceCacheOverviewData`
 - `MaintenancePreparationFailureData`
 - `MaintenanceSiteStatusData`
+- `PrivateRouteRetirementData`
 - `StaleHtmlCacheProcessResultData`
 - `UncachedPageData`
 - `UncachedPagesData`
@@ -198,10 +203,12 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `capell:html-cache:diagnose`
 - `capell:html-cache:edge-purge:verify`
 - `capell:html-cache:process-stale`
+- `capell:html-cache:retire-private-routes`
 - `capell:static-site`
 
 ### Scheduled commands
 
+- `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`
 - `capell:html-cache:process-stale (package registered)`
 
 ### Console command classes
@@ -209,6 +216,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `ClearHtmlCacheCommand`
 - `DiagnoseHtmlCacheCommand`
 - `ProcessStaleHtmlCacheCommand`
+- `RetirePrivateRoutesCommand`
 - `StaticSiteCommand`
 - `VerifyEdgeCachePurgeCommand`
 
@@ -220,6 +228,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `dashboard-widget: Capell\HtmlCache\Manifest\HtmlCacheDashboardFilamentWidgetsContribution`
 - `model: Capell\HtmlCache\Manifest\HtmlCacheModelsContribution`
 - `route: Capell\HtmlCache\Manifest\HtmlCacheFrontendRoutesContribution`
+- `scheduled-job: Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution`
 - `scheduled-job: Capell\HtmlCache\Manifest\HtmlCacheStaleProcessingScheduleContribution`
 
 ### Health checks
@@ -240,10 +249,10 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 
 ## Data Model
 
-- Required tables: `cached_model_urls`, `html_cache_dependency_tracking_epochs`, `html_cache_generation_runs`, `html_cache_model_withdrawals`, `html_cache_request_observations`, `stale_cached_urls`.
-- Models: `CachedModelUrl`, `HtmlCacheDependencyTrackingEpoch`, `HtmlCacheGenerationRun`, `HtmlCacheModelWithdrawal`, `StaleCachedUrl`.
+- Required tables: `cached_model_urls`, `html_cache_dependency_tracking_epochs`, `html_cache_generation_runs`, `html_cache_model_withdrawals`, `html_cache_private_route_purges`, `html_cache_request_observations`, `stale_cached_urls`.
+- Models: `CachedModelUrl`, `HtmlCacheDependencyTrackingEpoch`, `HtmlCacheGenerationRun`, `HtmlCacheModelWithdrawal`, `HtmlCachePrivateRoutePurge`, `StaleCachedUrl`.
 - Core record references in migrations: `sites via site_id`, `languages via language_id`, `site domains via site_domain_id`.
-- Migration files: `2026_05_10_190854_01_create_cached_model_urls_table.php`, `2026_05_14_000001_create_stale_cached_urls_table.php`, `2026_06_07_000001_add_telemetry_to_cached_model_urls_table.php`, `2026_07_18_000001_create_html_cache_generation_runs_table.php`, `2026_08_22_000001_add_scope_to_html_cache_generation_runs_table.php`, `2026_10_12_000001_create_html_cache_request_observations_table.php`, `2026_11_02_000001_create_html_cache_model_withdrawals_table.php`, `2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table.php`, `2026_11_12_000001_grant_html_cache_permissions_to_default_roles.php`.
+- Migration files: `2026_05_10_190854_01_create_cached_model_urls_table.php`, `2026_05_14_000001_create_stale_cached_urls_table.php`, `2026_06_07_000001_add_telemetry_to_cached_model_urls_table.php`, `2026_07_18_000001_create_html_cache_generation_runs_table.php`, `2026_08_22_000001_add_scope_to_html_cache_generation_runs_table.php`, `2026_10_12_000001_create_html_cache_request_observations_table.php`, `2026_11_02_000001_create_html_cache_model_withdrawals_table.php`, `2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table.php`, `2026_11_12_000001_grant_html_cache_permissions_to_default_roles.php`, `2026_11_27_000001_create_html_cache_private_route_purges_table.php`.
 - Migration impact: run host migrations through the package install flow before opening package surfaces.
 - Deletion/retention behaviour: migrations declare null-on-delete relationships; no timed pruning or retention schedule is declared in `capell.json`.
 

@@ -10,7 +10,7 @@ Super Admins, and anyone you give the cache permissions to, get a Cached pages l
 
 - **Price and availability:** Check current availability and price on the [Capell Marketplace listing](https://capell.app/marketplace/extensions/html-cache).
 - **Licence:** Check the licence terms on the [Capell Marketplace listing](https://capell.app/marketplace/extensions/html-cache).
-- **Requires:** `PHP ^8.4`, `capell-app/admin ^1.0.78`, `capell-app/core ^1.0.79`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.79`, `laravel/framework ^12.41.1|^13.0`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14`.
+- **Requires:** `PHP ^8.4`, `capell-app/admin ^1.0.78`, `capell-app/core ^1.0.79`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`, `laravel/framework ^12.41.1|^13.0`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14`.
 - **Install:** `composer require capell-app/html-cache`.
 
 ## Quick Start
@@ -25,13 +25,13 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 ## Configure
 
 - **Configuration files:** `config/capell-html-cache.php`.
-- **Commands:** `php artisan capell:html-cache:clear`, `php artisan capell:html-cache:diagnose`, `php artisan capell:html-cache:edge-purge:verify`, `php artisan capell:html-cache:process-stale`, `php artisan capell:static-site`.
+- **Commands:** `php artisan capell:html-cache:clear`, `php artisan capell:html-cache:diagnose`, `php artisan capell:html-cache:edge-purge:verify`, `php artisan capell:html-cache:process-stale`, `php artisan capell:html-cache:retire-private-routes`, `php artisan capell:static-site`.
 
 ## Limits And Pitfalls
 
-- Install the required Capell packages at the versions in `composer.json`: `capell-app/admin ^1.0.78`, `capell-app/core ^1.0.79`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.79`.
+- Install the required Capell packages at the versions in `composer.json`: `capell-app/admin ^1.0.78`, `capell-app/core ^1.0.79`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`.
 - Run migrations before opening package resources or public routes.
-- Keep the host Laravel scheduler running so package-registered schedules can execute: `capell:html-cache:process-stale (package registered)`.
+- Keep the host Laravel scheduler running so package-registered schedules can execute: `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`, `capell:html-cache:process-stale (package registered)`.
 - Keep public Blade and cached HTML free of authoring markers, model IDs, permissions, signed editor URLs, and lazy database queries.
 - Custom write integrations must preserve invalidation for `html-cache` cache tags.
 
@@ -60,9 +60,9 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 - Database changes: package migrations are declared.
 - Config: `config/capell-html-cache.php`.
 - Settings: no package settings declared.
-- Queues or schedules: scheduled commands `capell:html-cache:process-stale (package registered)`; queue jobs `ClearAuthorisedPageCacheJob`, `FlushHtmlCacheHitBatchJob`, `GenerateMaintenancePagesJob`, `RefreshOriginStaleCachedUrlJob`, `RegisterCachedModelUrlsJob`.
+- Queues or schedules: scheduled commands `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`, `capell:html-cache:process-stale (package registered)`; queue jobs `ClearAuthorisedPageCacheJob`, `FlushHtmlCacheHitBatchJob`, `GenerateMaintenancePagesJob`, `RefreshOriginStaleCachedUrlJob`, `RegisterCachedModelUrlsJob`.
 - Cache tags: `html-cache`.
-- Commands: `capell:html-cache:clear`, `capell:html-cache:diagnose`, `capell:html-cache:edge-purge:verify`, `capell:html-cache:process-stale`, `capell:static-site`.
+- Commands: `capell:html-cache:clear`, `capell:html-cache:diagnose`, `capell:html-cache:edge-purge:verify`, `capell:html-cache:process-stale`, `capell:html-cache:retire-private-routes`, `capell:static-site`.
 
 ## Troubleshooting
 

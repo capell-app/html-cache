@@ -242,6 +242,23 @@ Set `CAPELL_HTML_CACHE_SHARED_PAGE_CACHE=true` only when every web and queue nod
 
 The `stale_cached_urls` table is not a cross-node purge journal. Scheduled invalidation runs `capell:html-cache:process-stale` with `onOneServer()`, and each row has one global claim and processed state. It safely regenerates one shared cache entry, but it cannot make every node consume the same deletion. A correct per-node journal would require stable node identities, membership and retirement rules, per-node acknowledgements, and bounded retention; do not treat scheduled mode as a workaround for node-local multi-node storage.
 
+## Private Application Routes
+
+A route whose middleware includes `frontend.application` (Core's `ResolveApplicationPageContext`, however it is reached: alias, group or class) is private for every visitor. The middleware never reads it from the page cache, never writes it, and sends `Cache-Control: private, no-store` with `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control` and `Surrogate-Control` set to `no-store`. A response Core marks private on any other route gets the same headers and skips the cache, but its URL is not treated as private for other visitors.
+
+No request ever evicts or purges a shared copy. Copies stored before a route became an application page are removed by `capell:html-cache:retire-private-routes`. Run it on every deploy, after migrations; it is safe to rerun.
+
+Cached HTML is derived data, and a cache or export file name cannot be read back to every address that could have written it, so the command infers nothing from file names. It compares the private route table (every GET route whose middleware includes the application middleware, by domain and URI) with the table it last cleared for. A route whose middleware cannot be read counts as private, and reading it never changes the shared route. When the table has changed, or no record of it can be read:
+
+- it records a whole-site edge purge in `html_cache_private_route_purges` before deleting anything, so an interrupted run never loses it;
+- it deletes every file under the page cache root (except the `error` and `maintenance` pages) and every file under Frontend's static export root (`capell-frontend.static_artifacts_path`, which may be served publicly), removing symbolic links without following them, and drops the `CachedModelUrl` and `StaleCachedUrl` tracking rows;
+- it lists both roots again afterwards. Anything still there, a fragment sidecar included, is printed with its path and the command exits non-zero, so the deploy fails. An incomplete clear is not recorded, so the next run clears again;
+- visitors and warming rebuild the public pages. Static exports are not rebuilt by warming: regenerate them after a deploy that cleared them.
+
+While the table is unchanged the command clears nothing and only delivers purges still owed.
+
+`DeliverPrivateRoutePurgesAction` sends each owed whole-site purge straight to the provider, and only a confirmed purge marks its row `purged_at`. A refused purge is retried with backoff and, after that, by the scheduled `capell-html-cache:deliver-private-route-purges` run every five minutes; a queue outage leaves the row owed for that run. The `no-store` headers stop new copies being stored at the edge.
+
 ## Personalised Route Bypass Examples
 
 The package defaults cannot know application-specific routes, cookies, or request headers. Configure every shared URL whose response varies by visitor state, for example:
@@ -426,6 +443,7 @@ The package command is:
 capell:html-cache:process-stale {--limit=}
 capell:html-cache:diagnose {url?} {--site=} {--render} {--json}
 capell:html-cache:edge-purge:verify {--driver=}
+capell:html-cache:retire-private-routes
 capell:static-site {--site=} {--internal} {--refresh}
 ```
 

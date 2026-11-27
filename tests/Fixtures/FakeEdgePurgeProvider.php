@@ -27,6 +27,9 @@ final class FakeEdgePurgeProvider implements ReportsEdgePurgeResponses
 
     private int $rejectStatus = 400;
 
+    /** @var (Closure(): void)|null */
+    private ?Closure $afterSend = null;
+
     public function __construct(private readonly ?string $zone = 'fake:zone') {}
 
     /**
@@ -38,6 +41,18 @@ final class FakeEdgePurgeProvider implements ReportsEdgePurgeResponses
     {
         $this->rejects = $rejects;
         $this->rejectStatus = $status;
+
+        return $this;
+    }
+
+    /**
+     * Run a callback right after a purge is accepted, before the caller records it.
+     *
+     * @param  Closure(): void  $afterSend
+     */
+    public function afterAccepted(Closure $afterSend): self
+    {
+        $this->afterSend = $afterSend;
 
         return $this;
     }
@@ -70,13 +85,24 @@ final class FakeEdgePurgeProvider implements ReportsEdgePurgeResponses
             return EdgePurgeResponseData::failed('rejected by the fake provider', $this->rejectStatus);
         }
 
-        return array_shift($this->script) ?? EdgePurgeResponseData::succeeded();
+        $response = array_shift($this->script) ?? EdgePurgeResponseData::succeeded();
+
+        if ($response->isSuccessful() && $this->afterSend instanceof Closure) {
+            ($this->afterSend)();
+        }
+
+        return $response;
     }
 
     /** @return list<string> */
     public function sentUrls(): array
     {
         return array_merge(...array_map(static fn (EdgeCachePurgeData $purge): array => $purge->urls, $this->sent));
+    }
+
+    public function sentPurgeAll(): bool
+    {
+        return array_any($this->sent, static fn (EdgeCachePurgeData $purge): bool => $purge->purgeAll);
     }
 
     /** @return list<string> */

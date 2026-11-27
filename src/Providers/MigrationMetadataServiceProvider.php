@@ -22,6 +22,7 @@ final class MigrationMetadataServiceProvider extends ServiceProvider
                 '2026_10_12_000001_create_html_cache_request_observations_table' => 'html_cache_request_observations',
                 '2026_11_02_000001_create_html_cache_model_withdrawals_table' => 'html_cache_model_withdrawals',
                 '2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table' => 'html_cache_dependency_tracking_epochs',
+                '2026_11_27_000001_create_html_cache_private_route_purges_table' => 'html_cache_private_route_purges',
             ]);
         });
     }

@@ -12,6 +12,7 @@ use Capell\Frontend\Contracts\CacheBypassResolver;
 use Capell\Frontend\Contracts\FrontendContextReader;
 use Capell\Frontend\Contracts\HtmlMinifier;
 use Capell\Frontend\Data\RenderHookFragmentCacheData;
+use Capell\Frontend\Support\Cache\PrivateFrontendResponse;
 use Capell\Frontend\Support\Cache\SurrogateKeyNormalizer;
 use Capell\Frontend\Support\Render\RenderHookFragmentRegistry;
 use Capell\Frontend\Support\Render\RenderHookRegistry;
@@ -35,6 +36,7 @@ use Capell\HtmlCache\Support\Cache\CacheableResponseCookieStripper;
 use Capell\HtmlCache\Support\Cache\ConfiguredHtmlCacheBypassRules;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\PageCache;
+use Capell\HtmlCache\Support\Cache\PrivateRoutes\PrivateApplicationRoute;
 use Capell\HtmlCache\Support\Cache\PublicResponseCachePolicy;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
@@ -42,6 +44,7 @@ use Closure;
 use Exception;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
@@ -74,6 +77,9 @@ final class HtmlCacheMiddleware
     public const string PRIVATE_RESPONSE_ATTRIBUTE = 'capell.html_cache.private_response';
 
     public const string SHELL_VERIFICATION_ATTRIBUTE = 'capell.html_cache.shell_verification';
+
+    /** Shared-cache directives that CDNs honour ahead of Cache-Control. */
+    private const array EDGE_CACHE_HEADERS = ['CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control', 'Surrogate-Control'];
 
     private const string RENDER_BUDGET_EXHAUSTED_ATTRIBUTE = 'capell.html_cache.render_budget_exhausted';
 
@@ -109,6 +115,39 @@ final class HtmlCacheMiddleware
     }
 
     private function handleRequest(Request $request, Closure $next): Response
+    {
+        // An application route is visitor-specific for everyone, so it is decided before the
+        // cache is read: an older shared copy must never be served in its place.
+        // A request already marked private holds one visitor's output: it skips the cache too.
+        if ($this->isPrivateApplicationRoute($request) || $request->attributes->get(PrivateFrontendResponse::ATTRIBUTE) === true) {
+            $request->attributes->set(self::ORIGIN_DECISION_ATTRIBUTE, new HtmlCacheOriginDecisionData);
+            $request->attributes->set(self::CACHE_WRITE_SUCCEEDED_ATTRIBUTE, false);
+            // No request ever evicts or purges shared copies: copies stored before a route became
+            // private are retired once, on deploy, by capell:html-cache:retire-private-routes.
+            $response = $next($request);
+
+            return $this->privateNoStore($response, $request);
+        }
+
+        $response = $this->resolveResponse($request, $next);
+
+        // Core can also mark output a route renders. Every branch, including disabled
+        // caching and custom bypasses, must leave it out of shared caches.
+        if (PrivateFrontendResponse::isMarked($request, $response)) {
+            return $this->privateNoStore($response, $request);
+        }
+
+        return $response;
+    }
+
+    private function isPrivateApplicationRoute(Request $request): bool
+    {
+        $route = $request->route();
+
+        return $route instanceof Route && PrivateApplicationRoute::is($route);
+    }
+
+    private function resolveResponse(Request $request, Closure $next): Response
     {
         $request->attributes->set(self::ORIGIN_DECISION_ATTRIBUTE, new HtmlCacheOriginDecisionData);
         $request->attributes->set(self::CACHE_WRITE_SUCCEEDED_ATTRIBUTE, false);
@@ -433,6 +472,11 @@ final class HtmlCacheMiddleware
         // not evidence that the anonymous URL has become permanently private.
         $request->attributes->set(self::PRIVATE_RESPONSE_ATTRIBUTE, true);
         $response->headers->set('Cache-Control', 'private, no-store');
+
+        // Each CDN reads its own directive ahead of Cache-Control, so every one is told not to store.
+        foreach (self::EDGE_CACHE_HEADERS as $header) {
+            $response->headers->set($header, 'no-store');
+        }
         $response->headers->set('Pragma', 'no-cache');
         $response->headers->set('Expires', '0');
 
@@ -533,6 +577,12 @@ final class HtmlCacheMiddleware
     {
         // Failed fragment rendering is transient and must preserve the previous shell.
         if ($request->attributes->get(self::FRAGMENT_RENDER_FAILED_ATTRIBUTE) === true) {
+            return false;
+        }
+
+        // Visitor-specific output never becomes a shared artefact. Only the request marker is
+        // checked here: an origin no-store header still takes the retirement path below.
+        if ($request->attributes->get(PrivateFrontendResponse::ATTRIBUTE) === true) {
             return false;
         }
 

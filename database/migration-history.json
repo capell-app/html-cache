@@ -39,6 +39,18 @@
             "d9968e351617c030fbf770bb192f68c39738ae5f5f35781f0887de7a47282d0b"
         ]
     },
+    "create_html_cache_private_route_purges_table": {
+        "names": [
+            "2026_11_27_000001_create_html_cache_private_route_purges_table"
+        ],
+        "sha256": [
+            "01a53d5ec83a89dac8b995a4fb8593d2611a43497530b8ab640914493d4050c0",
+            "203957b4b13dd6bee41547827b007125893d4f7bb5885ad6d1069756b4a1d0a0",
+            "4ac85a6134f1bd63c25e1a18a80a0aa567af538846627d709c1f568ead8c288d",
+            "bad142fa6b5be44b30f06d7acd34a49f94881a8607e1e96753ce6514d99e962f",
+            "c135c504bf8db0cad80dad610278a6b5875a673ef846772e5cb04986ec4c0f46"
+        ]
+    },
     "create_html_cache_request_observations_table": {
         "names": [
             "2026_10_12_000001_create_html_cache_request_observations_table"

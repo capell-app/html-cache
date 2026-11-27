@@ -38,6 +38,7 @@ use Capell\HtmlCache\Actions\AssertHtmlCacheInvalidationTopologyAction;
 use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlsForSurrogateKeysAction;
+use Capell\HtmlCache\Actions\DeliverPrivateRoutePurgesAction;
 use Capell\HtmlCache\Actions\EnsureHtmlCachePermissionsAction;
 use Capell\HtmlCache\Actions\ExpireOverdueStaleCachedUrlsAction;
 use Capell\HtmlCache\Actions\MarkAllCachedUrlsStaleAction;
@@ -52,6 +53,7 @@ use Capell\HtmlCache\Bridges\SiteDiscovery\HtmlCacheGeneratedOutputCoverageSourc
 use Capell\HtmlCache\Console\Commands\ClearHtmlCacheCommand;
 use Capell\HtmlCache\Console\Commands\DiagnoseHtmlCacheCommand;
 use Capell\HtmlCache\Console\Commands\ProcessStaleHtmlCacheCommand;
+use Capell\HtmlCache\Console\Commands\RetirePrivateRoutesCommand;
 use Capell\HtmlCache\Console\Commands\StaticSiteCommand;
 use Capell\HtmlCache\Console\Commands\VerifyEdgeCachePurgeCommand;
 use Capell\HtmlCache\Contracts\CachePurger;
@@ -603,6 +605,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
                     ClearHtmlCacheCommand::class,
                     DiagnoseHtmlCacheCommand::class,
                     ProcessStaleHtmlCacheCommand::class,
+                    RetirePrivateRoutesCommand::class,
                     StaticSiteCommand::class,
                     VerifyEdgeCachePurgeCommand::class,
                 ]);
@@ -694,6 +697,14 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         });
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            // Purges owed for private application routes are retried here until the provider confirms them.
+            $schedule
+                ->call(static fn (): array => DeliverPrivateRoutePurgesAction::run())
+                ->name('capell-html-cache:deliver-private-route-purges')
+                ->everyFiveMinutes()
+                ->withoutOverlapping()
+                ->onOneServer();
+
             $schedule
                 ->call(static fn (): int => WithdrawCachedHtmlForOpenedAccessAreasAction::run())
                 ->name('capell-html-cache:withdraw-opened-access-areas')

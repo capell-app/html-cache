@@ -6,6 +6,7 @@
     "kind": "package",
     "capellApiVersion": "^1.0",
     "version": "1.0.0",
+    "launchStatus": "shipped",
     "description": "Serve anonymous visitors a stored copy of each public page, refresh only what changed, and see what is cached from the Capell admin.",
     "product": {
         "group": "Capell Essentials",
@@ -93,6 +94,13 @@
             "enabledWhen": "capell-html-cache.invalidation.mode=scheduled"
         },
         {
+            "type": "scheduled-job",
+            "class": "Capell\\HtmlCache\\Manifest\\HtmlCachePrivateRoutePurgeScheduleContribution",
+            "name": "capell-html-cache:deliver-private-route-purges",
+            "actionClass": "Capell\\HtmlCache\\Actions\\DeliverPrivateRoutePurgesAction",
+            "frequency": "everyFiveMinutes"
+        },
+        {
             "type": "console-command",
             "class": "Capell\\HtmlCache\\Manifest\\HtmlCacheConsoleCommandsContribution",
             "commands": [
@@ -100,6 +108,7 @@
                 "capell:html-cache:diagnose",
                 "capell:html-cache:edge-purge:verify",
                 "capell:html-cache:process-stale",
+                "capell:html-cache:retire-private-routes",
                 "capell:static-site"
             ],
             "commandClasses": [
@@ -107,6 +116,7 @@
                 "Capell\\HtmlCache\\Console\\Commands\\DiagnoseHtmlCacheCommand",
                 "Capell\\HtmlCache\\Console\\Commands\\VerifyEdgeCachePurgeCommand",
                 "Capell\\HtmlCache\\Console\\Commands\\ProcessStaleHtmlCacheCommand",
+                "Capell\\HtmlCache\\Console\\Commands\\RetirePrivateRoutesCommand",
                 "Capell\\HtmlCache\\Console\\Commands\\StaticSiteCommand"
             ]
         }
@@ -119,6 +129,7 @@
             "html_cache_dependency_tracking_epochs",
             "html_cache_generation_runs",
             "html_cache_model_withdrawals",
+            "html_cache_private_route_purges",
             "html_cache_request_observations",
             "stale_cached_urls"
         ]
@@ -131,6 +142,7 @@
         "clear": "capell:html-cache:clear",
         "diagnose": "capell:html-cache:diagnose",
         "processStale": "capell:html-cache:process-stale",
+        "retirePrivateRoutes": "capell:html-cache:retire-private-routes",
         "staticSite": "capell:static-site",
         "verifyEdgePurge": "capell:html-cache:edge-purge:verify"
     },
@@ -156,6 +168,7 @@
             "encryptedFields": [],
             "hashedTokenFields": [
                 "cached_model_urls.url_hash",
+                "html_cache_private_route_purges.url_hash",
                 "html_cache_request_observations.url_hash",
                 "stale_cached_urls.url_hash"
             ],

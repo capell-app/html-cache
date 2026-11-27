@@ -5,10 +5,10 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "6191a1c9756a59a9efc540eed44d79e12df37c3d",
+                "commit": "942dadeddd846af485183442c2ff0bf404052b43",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "2ee24ce03b632aec5b056aa524805c71e0ef5085ba4afc3e465ff5a843878d2a",
-                    "Providers/MigrationMetadataServiceProvider.php": "55ac9b860b1e1c55f7618ef451ee6c41a1b0acaad9b149c87992152e733f16ce"
+                    "Providers/HtmlCacheServiceProvider.php": "645902c14b8654410267b2e419d4bc7bd05e2e015bb27fba1b1fde02f6d1d4b1",
+                    "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": null
             },
@@ -340,6 +340,7 @@
                     "capell:html-cache:diagnose": "Capell\\HtmlCache\\Console\\Commands\\DiagnoseHtmlCacheCommand",
                     "capell:html-cache:edge-purge:verify": "Capell\\HtmlCache\\Console\\Commands\\VerifyEdgeCachePurgeCommand",
                     "capell:html-cache:process-stale": "Capell\\HtmlCache\\Console\\Commands\\ProcessStaleHtmlCacheCommand",
+                    "capell:html-cache:retire-private-routes": "Capell\\HtmlCache\\Console\\Commands\\RetirePrivateRoutesCommand",
                     "capell:static-site": "Capell\\HtmlCache\\Console\\Commands\\StaticSiteCommand"
                 },
                 "config-defaults": {
@@ -1170,7 +1171,8 @@
                                         "2026_07_18_000001_create_html_cache_generation_runs_table": "html_cache_generation_runs",
                                         "2026_10_12_000001_create_html_cache_request_observations_table": "html_cache_request_observations",
                                         "2026_11_02_000001_create_html_cache_model_withdrawals_table": "html_cache_model_withdrawals",
-                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs"
+                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs",
+                                        "2026_11_27_000001_create_html_cache_private_route_purges_table": "html_cache_private_route_purges"
                                     }
                                 }
                             ]
@@ -1222,6 +1224,17 @@
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
                             "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():int source=bc56ad8f5e98b6109eba4208c6d9511e",
+                            []
+                        ]
+                    ],
+                    [
+                        null,
+                        "*/5 * * * *",
+                        "capell-html-cache:deliver-private-route-purges",
+                        true,
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():array source=23f275509413c01242751035a7c82d6c",
                             []
                         ]
                     ],
@@ -1477,6 +1490,7 @@
                     "capell:html-cache:diagnose": "Capell\\HtmlCache\\Console\\Commands\\DiagnoseHtmlCacheCommand",
                     "capell:html-cache:edge-purge:verify": "Capell\\HtmlCache\\Console\\Commands\\VerifyEdgeCachePurgeCommand",
                     "capell:html-cache:process-stale": "Capell\\HtmlCache\\Console\\Commands\\ProcessStaleHtmlCacheCommand",
+                    "capell:html-cache:retire-private-routes": "Capell\\HtmlCache\\Console\\Commands\\RetirePrivateRoutesCommand",
                     "capell:static-site": "Capell\\HtmlCache\\Console\\Commands\\StaticSiteCommand"
                 },
                 "config-defaults": {
@@ -1920,7 +1934,8 @@
                                         "2026_07_18_000001_create_html_cache_generation_runs_table": "html_cache_generation_runs",
                                         "2026_10_12_000001_create_html_cache_request_observations_table": "html_cache_request_observations",
                                         "2026_11_02_000001_create_html_cache_model_withdrawals_table": "html_cache_model_withdrawals",
-                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs"
+                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs",
+                                        "2026_11_27_000001_create_html_cache_private_route_purges_table": "html_cache_private_route_purges"
                                     }
                                 }
                             ]
@@ -2051,10 +2066,10 @@
         "cache-enabled": {
             "source": {
                 "ref": "HEAD",
-                "commit": "6191a1c9756a59a9efc540eed44d79e12df37c3d",
+                "commit": "942dadeddd846af485183442c2ff0bf404052b43",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "2ee24ce03b632aec5b056aa524805c71e0ef5085ba4afc3e465ff5a843878d2a",
-                    "Providers/MigrationMetadataServiceProvider.php": "55ac9b860b1e1c55f7618ef451ee6c41a1b0acaad9b149c87992152e733f16ce"
+                    "Providers/HtmlCacheServiceProvider.php": "645902c14b8654410267b2e419d4bc7bd05e2e015bb27fba1b1fde02f6d1d4b1",
+                    "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": "packages/html-cache/tests/Integration/Providers/Fixtures/cache-enabled.php"
             },
@@ -2386,6 +2401,7 @@
                     "capell:html-cache:diagnose": "Capell\\HtmlCache\\Console\\Commands\\DiagnoseHtmlCacheCommand",
                     "capell:html-cache:edge-purge:verify": "Capell\\HtmlCache\\Console\\Commands\\VerifyEdgeCachePurgeCommand",
                     "capell:html-cache:process-stale": "Capell\\HtmlCache\\Console\\Commands\\ProcessStaleHtmlCacheCommand",
+                    "capell:html-cache:retire-private-routes": "Capell\\HtmlCache\\Console\\Commands\\RetirePrivateRoutesCommand",
                     "capell:static-site": "Capell\\HtmlCache\\Console\\Commands\\StaticSiteCommand"
                 },
                 "config-defaults": {
@@ -3212,7 +3228,8 @@
                                         "2026_07_18_000001_create_html_cache_generation_runs_table": "html_cache_generation_runs",
                                         "2026_10_12_000001_create_html_cache_request_observations_table": "html_cache_request_observations",
                                         "2026_11_02_000001_create_html_cache_model_withdrawals_table": "html_cache_model_withdrawals",
-                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs"
+                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs",
+                                        "2026_11_27_000001_create_html_cache_private_route_purges_table": "html_cache_private_route_purges"
                                     }
                                 }
                             ]
@@ -3264,6 +3281,17 @@
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
                             "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():int source=bc56ad8f5e98b6109eba4208c6d9511e",
+                            []
+                        ]
+                    ],
+                    [
+                        null,
+                        "*/5 * * * *",
+                        "capell-html-cache:deliver-private-route-purges",
+                        true,
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():array source=23f275509413c01242751035a7c82d6c",
                             []
                         ]
                     ],
@@ -3519,6 +3547,7 @@
                     "capell:html-cache:diagnose": "Capell\\HtmlCache\\Console\\Commands\\DiagnoseHtmlCacheCommand",
                     "capell:html-cache:edge-purge:verify": "Capell\\HtmlCache\\Console\\Commands\\VerifyEdgeCachePurgeCommand",
                     "capell:html-cache:process-stale": "Capell\\HtmlCache\\Console\\Commands\\ProcessStaleHtmlCacheCommand",
+                    "capell:html-cache:retire-private-routes": "Capell\\HtmlCache\\Console\\Commands\\RetirePrivateRoutesCommand",
                     "capell:static-site": "Capell\\HtmlCache\\Console\\Commands\\StaticSiteCommand"
                 },
                 "config-defaults": {
@@ -3958,7 +3987,8 @@
                                         "2026_07_18_000001_create_html_cache_generation_runs_table": "html_cache_generation_runs",
                                         "2026_10_12_000001_create_html_cache_request_observations_table": "html_cache_request_observations",
                                         "2026_11_02_000001_create_html_cache_model_withdrawals_table": "html_cache_model_withdrawals",
-                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs"
+                                        "2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table": "html_cache_dependency_tracking_epochs",
+                                        "2026_11_27_000001_create_html_cache_private_route_purges_table": "html_cache_private_route_purges"
                                     }
                                 }
                             ]

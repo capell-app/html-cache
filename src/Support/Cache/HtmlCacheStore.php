@@ -11,6 +11,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\Filesystem as NativeFilesystem;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Support\Facades\File;
+use League\Flysystem\CorruptedPathDetected;
 use League\Flysystem\PathTraversalDetected;
 use RuntimeException;
 use Throwable;
@@ -64,12 +65,27 @@ final class HtmlCacheStore
             return $this->disk->exists($file);
         } catch (PathTraversalDetected) {
             return false;
+        } catch (CorruptedPathDetected) {
+            $path = $this->containedNativePath($file);
+
+            return $path !== null && file_exists($path);
         }
     }
 
     public function lastModified(string $file): ?int
     {
-        return $this->exists($file) ? $this->disk->lastModified($file) : null;
+        if (! $this->exists($file)) {
+            return null;
+        }
+
+        if (! HtmlCacheFilesystem::hasUnstorableCharacters($file)) {
+            return $this->disk->lastModified($file);
+        }
+
+        // The file can vanish between exists() and here; that is a miss, not an error.
+        $modified = @filemtime($this->diskPath($file));
+
+        return $modified === false ? null : $modified;
     }
 
     public function path(string $file): ?string
@@ -235,6 +251,7 @@ final class HtmlCacheStore
     {
         $permit->assertActiveFor(resolve(HtmlCachePublicationGuard::class));
         $file = str_replace(['../', '..\\'], '', $file);
+        $this->assertStorable($file);
         HtmlCacheFilesystem::assertContainedPath($this->diskPath($file), $this->root());
         $this->disk->put($file, $contents);
     }
@@ -243,6 +260,7 @@ final class HtmlCacheStore
     {
         $permit->assertActiveFor(resolve(HtmlCachePublicationGuard::class));
         $safeFile = str_replace(['../', '..\\'], '', $file);
+        $this->assertStorable($safeFile);
         $path = $this->diskPath($safeFile);
         HtmlCacheFilesystem::assertContainedPath($path, $this->root());
 
@@ -378,16 +396,24 @@ final class HtmlCacheStore
             $nativePath = $domainDirectory === null ? null : $this->pagePath($artifact, $domainDirectory);
             if ($domainDirectory === null) {
                 HtmlCacheFilesystem::assertContainedPath($this->diskPath($artifact), $this->root());
+            } elseif ($nativePath === null && HtmlCacheFilesystem::hasUnstorableCharacters($artifact)) {
+                // A probe cached before such names were refused (for example a 404
+                // for /%EF%BB%BF/credentials). Flysystem cannot address it, so a
+                // clear removes it natively after isSafePagePath() has checked every
+                // segment and ancestor link; leaving it would keep it served.
+                $nativePath = $this->diskPath($artifact);
+                HtmlCacheFilesystem::assertContainedPath($nativePath, $this->root());
             }
 
             HtmlCacheFilesystem::directoryExists(dirname($nativePath ?? $this->diskPath($artifact)));
 
-            if ($nativePath !== null && $this->pageFilesystem instanceof NativeFilesystem) {
-                if (! $this->pageFilesystem->exists($nativePath)) {
+            if ($nativePath !== null) {
+                $nativeFiles = $this->pageFilesystem ?? new NativeFilesystem;
+                if (! $nativeFiles->exists($nativePath)) {
                     continue;
                 }
 
-                $removed = $this->pageFilesystem->delete($nativePath);
+                $removed = $nativeFiles->delete($nativePath);
             } elseif ($this->disk->exists($artifact)) {
                 $removed = $this->disk->delete($artifact);
             } else {
@@ -492,8 +518,54 @@ final class HtmlCacheStore
 
     private function diskPath(string $file): string
     {
+        if (HtmlCacheFilesystem::hasUnstorableCharacters($file)) {
+            return $this->nativePath($file);
+        }
+
         $configuredRoot = rtrim($this->disk->path(''), '/');
 
         return $this->root() . substr($this->disk->path($file), strlen($configuredRoot));
+    }
+
+    /**
+     * Flysystem refuses names holding control or format characters, but files
+     * with such names can already be on disk. Resolve them lexically, refusing
+     * traversal; callers that touch the file assert containment first.
+     */
+    private function nativePath(string $file): string
+    {
+        $segments = [];
+        foreach (explode('/', str_replace('\\', '/', $file)) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+
+            if ($segment === '..' || str_contains($segment, "\0")) {
+                throw PathTraversalDetected::forPath($file);
+            }
+
+            $segments[] = $segment;
+        }
+
+        return rtrim($this->root(), '/') . ($segments === [] ? '' : '/' . implode('/', $segments));
+    }
+
+    private function containedNativePath(string $file): ?string
+    {
+        try {
+            $path = $this->nativePath($file);
+            HtmlCacheFilesystem::assertContainedPath($path, $this->root());
+
+            return $path;
+        } catch (RuntimeException) {
+            return null;
+        }
+    }
+
+    private function assertStorable(string $file): void
+    {
+        if (HtmlCacheFilesystem::hasUnstorableCharacters($file)) {
+            throw new RuntimeException('HTML cache paths cannot contain control or format characters.');
+        }
     }
 }

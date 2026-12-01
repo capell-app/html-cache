@@ -328,9 +328,11 @@ it('reports unavailable render locks and renders normally', function (string $fa
     }
 
     // Match Laravel's conversion of filesystem warnings into reportable errors.
+    // Laravel logs deprecations instead of throwing them, so leave those out:
+    // Symfony 8.1 deprecates the header bag assignment in Laravel's Response.
     set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
         throw new ErrorException($message, 0, $severity, $file, $line);
-    });
+    }, E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
 
     try {
         $response = resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): Response => response('Origin remains available', 200, ['Content-Type' => 'text/html']));

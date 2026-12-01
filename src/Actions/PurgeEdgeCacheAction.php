@@ -10,6 +10,9 @@ use Capell\HtmlCache\Data\EdgeCachePurgeData;
 use Capell\HtmlCache\Data\EdgePurgeThrottleSettingsData;
 use Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgeLogger;
 use Closure;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Lorisleiva\Actions\Concerns\AsFake;
@@ -23,7 +26,7 @@ use Throwable;
  * @method static void run(EdgeCachePurgeData $purge)
  * @method static mixed dispatch(EdgeCachePurgeData $purge, bool $urlScopedTags = false)
  */
-final class PurgeEdgeCacheAction
+final class PurgeEdgeCacheAction implements ShouldBeUnique
 {
     use AsFake;
     use AsJob;
@@ -31,10 +34,16 @@ final class PurgeEdgeCacheAction
 
     private const string TAGS_SKIPPED_LOGGED = 'capell-html-cache:edge-purge:url-scoped-tags-skipped';
 
-    public int $tries = 5;
+    public int $jobTries = 5;
 
     /** @var list<int> */
-    public array $backoff = [5, 30, 120, 300];
+    public array $jobBackoff = [5, 30, 120, 300];
+
+    /**
+     * Bounds how long a lost worker can hold a purge's unique lock. The lock
+     * is released when the purge starts, so this only matters after a crash.
+     */
+    public int $jobUniqueFor = 600;
 
     /** @var list<array{EdgeCachePurgeData, bool}>|null */
     private static ?array $batch = null;
@@ -98,6 +107,14 @@ final class PurgeEdgeCacheAction
      */
     public function asJob(JobDecorator $job, EdgeCachePurgeData $purge, bool $urlScopedTags = false): void
     {
+        // Unique only while queued: a change made after this purge starts
+        // needs a purge of its own, so let the next identical one queue.
+        try {
+            new UniqueLock(resolve(Repository::class))->release($job);
+        } catch (Throwable) {
+            // An unreachable lock store must not cost the purge itself; the lock expires on its own.
+        }
+
         if (QueueEdgeCachePurgeAction::make()->forJob($job, $purge)) {
             return;
         }
@@ -112,6 +129,20 @@ final class PurgeEdgeCacheAction
         }
 
         $this->handle($purge);
+    }
+
+    /**
+     * A queued purge already covers an identical one. Without this, a retried
+     * or repeated site clear queued the same tags and URLs on every attempt.
+     */
+    public function getJobUniqueId(EdgeCachePurgeData $purge, bool $urlScopedTags = false): string
+    {
+        $tags = array_values(array_unique($purge->tags));
+        $urls = array_values(array_unique($purge->urls));
+        sort($tags);
+        sort($urls);
+
+        return hash('sha256', json_encode([$tags, $urls, $purge->purgeAll, $urlScopedTags], JSON_THROW_ON_ERROR));
     }
 
     public function handle(EdgeCachePurgeData $purge): void

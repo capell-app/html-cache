@@ -31,7 +31,8 @@ final class BuildHtmlCacheOriginDecisionAction
         $response = CacheableResponseCookieStripper::strip(clone $response);
 
         if (! HtmlCacheEligibilityReason::acceptsRefreshStatus($response->getStatusCode())
-            || ! resolve(HtmlCachePathResolver::class)->hasSafeKey($request)
+            // An entry that may no longer be written is retired, not kept.
+            || ! resolve(HtmlCachePathResolver::class)->isPublishable($request)
             || config('capell-html-cache.enabled', true) !== true
             || config('capell-html-cache.write_enabled', true) !== true
             || $request->attributes->get(HtmlCacheMiddleware::FRAGMENT_RENDER_FAILED_ATTRIBUTE) === true) {

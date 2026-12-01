@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Testing\Fakes\QueueFake;
 use Lorisleiva\Actions\Decorators\JobDecorator;
+use Lorisleiva\Actions\Decorators\UniqueJobDecorator;
 use Symfony\Component\HttpFoundation\Response;
 
 uses(HtmlCacheTestCase::class);
@@ -148,8 +149,9 @@ function pushedPurgeCount(): int
         throw new LogicException('The queue must be faked to count edge purges.');
     }
 
-    return $queue->pushed(JobDecorator::class, static fn (JobDecorator $job): bool => ($job->getParameters()[0] ?? null) instanceof EdgeCachePurgeData
-        || $job->getAction() instanceof DeliverPrivateRoutePurgesAction)->count();
+    // Edge purges are unique jobs, so they are pushed under the unique decorator.
+    return $queue->pushed(UniqueJobDecorator::class, static fn (JobDecorator $job): bool => ($job->getParameters()[0] ?? null) instanceof EdgeCachePurgeData)->count()
+        + $queue->pushed(JobDecorator::class, static fn (JobDecorator $job): bool => $job->getAction() instanceof DeliverPrivateRoutePurgesAction)->count();
 }
 
 /**
@@ -294,11 +296,15 @@ it('clears both cache roots and owes a whole-site purge when the private routes 
 it('leaves the caches alone while the private routes are unchanged', function (): void {
     registerAccountRoute('/account', cacheOutsideApplication: true);
     registerPublicGet('/about');
-    $this->artisan('capell:html-cache:retire-private-routes')->assertSuccessful();
+    $this->artisan('capell:html-cache:retire-private-routes')
+        ->expectsOutputToContain('The private application routes changed')
+        ->assertSuccessful();
     runPushedPurges();
     seedSharedAccountCopy('/about');
 
-    $this->artisan('capell:html-cache:retire-private-routes')->assertSuccessful();
+    $this->artisan('capell:html-cache:retire-private-routes')
+        ->expectsOutputToContain('The private application routes are unchanged')
+        ->assertSuccessful();
 
     expect(nonErrorPageCacheFiles())->not->toBe([])
         ->and(pushedPurgeCount())->toBe(0);

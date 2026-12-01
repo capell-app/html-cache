@@ -39,6 +39,29 @@ final class HtmlCachePathResolver
         return strlen($filename) <= self::MAX_PATH_SEGMENT_LENGTH ? implode('/', [...$segments, $filename]) : null;
     }
 
+    /**
+     * The key a new cache entry may be written under. Laravel decodes
+     * %EF%BB%BF to a raw byte order mark, and the page_cache disk refuses any
+     * name with a control or format character, so such a page is served
+     * uncached. Clears keep using relativePathForRequest(): entries written
+     * before this rule must still be found and removed.
+     */
+    public function publishablePathForRequest(Request $request, string $extension = '.html', bool $vary = true): ?string
+    {
+        $path = $this->relativePathForRequest($request, $extension, $vary);
+
+        return $path === null || HtmlCacheFilesystem::hasUnstorableCharacters($path) ? null : $path;
+    }
+
+    public function isPublishable(string|Request $url): bool
+    {
+        try {
+            return $this->publishablePathForRequest($url instanceof Request ? $url : Request::create($url)) !== null;
+        } catch (BadRequestException) {
+            return false;
+        }
+    }
+
     public function pathForRequestUrl(string|Request $url, ?SiteDomain $siteDomain = null, bool $error = false, bool $vary = true): string
     {
         $request = $url instanceof Request ? $url : Request::create($url);

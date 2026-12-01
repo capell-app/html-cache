@@ -26,9 +26,9 @@ final class RetirePrivateRoutesCommand extends Command
             return Command::FAILURE;
         }
 
-        $this->info((string) __($result->cleared ? 'capell-html-cache::cache.private_routes_retired' : 'capell-html-cache::cache.private_routes_unchanged', [
-            'purges' => $result->purges,
-        ]));
+        $this->info((string) ($result->cleared
+            ? __('capell-html-cache::cache.private_routes_retired', ['purges' => $result->purges])
+            : __('capell-html-cache::cache.private_routes_unchanged', ['purges' => $result->purges])));
 
         if ($result->deliveryFailed) {
             $this->warn((string) __('capell-html-cache::cache.private_routes_delivery_failed'));

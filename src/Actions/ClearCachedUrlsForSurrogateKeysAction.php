@@ -28,6 +28,15 @@ final class ClearCachedUrlsForSurrogateKeysAction
     public bool $jobDeleteWhenMissingModels = true;
 
     /**
+     * A site key clears every cached URL and file of the site in one job. The
+     * worker's default timeout (120 seconds on capell.app) killed large sites
+     * part-way, and every retry started the walk again. Work already done
+     * persists (cleared rows and files are gone), so a run that has the time
+     * finishes. The queue connection's retry_after must stay above this.
+     */
+    public int $jobTimeout = 900;
+
+    /**
      * @param  array<int, string>  $surrogateKeys
      */
     public function handle(array $surrogateKeys): int
@@ -138,6 +147,8 @@ final class ClearCachedUrlsForSurrogateKeysAction
         uksort($mounts, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
 
         $cleared = 0;
+        // One instance for the whole sweep: it loads the host's domains and index once.
+        $canClear = CanClearHtmlCachePortCopyAction::make();
 
         foreach (array_unique($files) as $file) {
             if (! $store->isSafePagePath($file, $root)) {
@@ -162,7 +173,7 @@ final class ClearCachedUrlsForSurrogateKeysAction
             $path = implode('/', array_map(rawurlencode(...), explode('/', $pagePath)));
             $request = Request::create($origin->getSchemeAndHttpHost() . '/' . $path);
             // A nested mount can belong to another site on the same origin.
-            if (CanClearHtmlCachePortCopyAction::run($request, $domain)
+            if ($canClear->handle($request, $domain)
                 && $store->deletePage($file, $root)
                 && str_ends_with($file, '.html')) {
                 $cleared++;

@@ -10,7 +10,12 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Lorisleiva\Actions\Decorators\JobDecorator;
 
 uses(HtmlCacheTestCase::class);
 
@@ -205,3 +210,74 @@ it('preserves unindexed neighbouring mounts whose names resemble cache suffixes'
         expect($disk->get($file))->toBe($contents);
     }
 })->with(['/neighbour.404', '/neighbour~1234567890abcdef', '/neighbour~f1234567890abcdef']);
+
+it('finishes a site clear when a probe left a format-character path in the cache', function (string $segment): void {
+    Storage::fake('page_cache');
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'format-probe.test', 'port' => null, 'path' => null]);
+    $disk = Storage::disk('page_cache');
+    $disk->put('https.format-probe.test/pc__index__pc.html', 'old homepage');
+    $disk->put('https.format-probe.test/nested/page.html', 'old page');
+    // Flysystem refuses to write this name, but an earlier release wrote it natively.
+    $probe = $disk->path('https.format-probe.test') . '/' . $segment . '/credentials.404.html';
+    File::ensureDirectoryExists(dirname($probe));
+    File::put($probe, 'probe not found page');
+
+    expect(ClearCachedUrlsForSurrogateKeysAction::run(['site-' . $domain->site_id]))->toBe(3)
+        ->and(File::exists($probe))->toBeFalse()
+        ->and($disk->exists('https.format-probe.test/pc__index__pc.html'))->toBeFalse()
+        ->and($disk->exists('https.format-probe.test/nested/page.html'))->toBeFalse();
+})->with([
+    'byte order mark' => ["\u{FEFF}"],
+    'zero-width space' => ["\u{200B}"],
+]);
+
+it('reads the URL index once per host while sweeping a site, not once per cached file', function (): void {
+    Storage::fake('page_cache');
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'large-site.test', 'port' => null, 'path' => null]);
+    $disk = Storage::disk('page_cache');
+    foreach (range(1, 25) as $page) {
+        $disk->put('https.large-site.test/page-' . $page . '.html', 'old page');
+    }
+
+    $indexScans = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$indexScans): void {
+        if (str_contains($query->sql, 'cached_model_urls') && str_contains(strtolower($query->sql), ' like ')) {
+            $indexScans++;
+        }
+    });
+
+    // Per-file scans made a large site's clear outlast the queue timeout.
+    expect(ClearCachedUrlsForSurrogateKeysAction::run(['site-' . $domain->site_id]))->toBe(25)
+        ->and($disk->allFiles('https.large-site.test'))->toBe([])
+        ->and($indexScans)->toBe(1);
+});
+
+it('gives a queued site clear a timeout that fits a large site, not the worker default', function (): void {
+    $queue = Queue::fake();
+
+    ClearCachedUrlsForSurrogateKeysAction::dispatch(['site-1']);
+
+    $job = $queue->pushed(JobDecorator::class, static fn (JobDecorator $job): bool => $job->decorates(ClearCachedUrlsForSurrogateKeysAction::class))->first();
+    assert($job instanceof JobDecorator);
+
+    // capell.app's worker runs with --timeout=120 and its queue retry_after is 2100.
+    expect($job->timeout)->toBeGreaterThan(120)->toBeLessThan(2100);
+});
+
+it('clears an indexed page whose URL holds a format character written before such keys were refused', function (): void {
+    Storage::fake('page_cache');
+    // Persian text uses the zero-width non-joiner (U+200C) inside words.
+    [$siteDomain, $page] = cachedPageForSurrogateKeyTest('/placeholder');
+    $url = 'https://example.test/' . rawurlencode("\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0645}");
+    $file = Storage::disk('page_cache')->path('https.example.test') . "/\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0645}.html";
+    File::put($file, 'withdrawn page');
+    CachedModelUrl::query()->create([
+        'url' => $url, 'url_hash' => CachedModelUrl::hashUrl($url), 'path' => parse_url($url, PHP_URL_PATH),
+        'site_id' => $siteDomain->site_id, 'site_domain_id' => $siteDomain->getKey(), 'language_id' => $siteDomain->language_id,
+        'cacheable_type' => $page->getMorphClass(), 'cacheable_id' => $page->getKey(), 'cached_at' => now(), 'last_seen_at' => now(),
+    ]);
+
+    expect(ClearCachedUrlsForSurrogateKeysAction::run(['page-' . $page->id]))->toBe(2)
+        ->and(File::exists($file))->toBeFalse()
+        ->and(CachedModelUrl::query()->where('url', $url)->exists())->toBeFalse();
+});

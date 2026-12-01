@@ -21,6 +21,7 @@ beforeEach(function (): void {
     config()->set('capell-html-cache.enabled', true);
     config()->set('capell-html-cache.write_enabled', true);
     config()->set('capell-html-cache.request_coalescing.enabled', false);
+
     $this->domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
 });
 
@@ -28,6 +29,7 @@ function privateFrontendCacheRequest(string $path, bool $trustedWarm = false): R
 {
     $request = Request::create('https://example.test' . $path);
     $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, $trustedWarm);
+
     app()->instance('request', $request);
 
     return $request;
@@ -72,6 +74,20 @@ it('fails closed for a marked page when HTML caching is disabled', function (): 
 
     expect($response->headers->get('Cache-Control'))->toContain('private', 'no-store')
         ->and($response->headers->get('Cache-Control'))->not->toContain('public');
+});
+
+it('leaves an unmarked guest page uncached but storable when HTML caching is disabled, so the static export keeps it', function (): void {
+    // Bug caught: with caching off every plain public page was sent private, no-store, which the static export reads
+    // as per-visitor output, so a site with the cache disabled exported no pages at all.
+    config()->set('capell-html-cache.enabled', false);
+    $request = privateFrontendCacheRequest('/about');
+
+    // The route sends no cache header of its own, as a plain page does.
+    $response = resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): Response => response('<main>About us</main>', 200, ['Content-Type' => 'text/html']));
+
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeFalse()
+        ->and($response->headers->get('Cache-Control'))->not->toContain('public')
+        ->and(PrivateFrontendResponse::isMarked($request, $response))->toBeFalse();
 });
 
 it('fails closed for a marked guest page when a custom resolver bypasses the cache', function (): void {

@@ -344,7 +344,7 @@ final class PageCache
             return HtmlCacheEligibilityReason::NonGetRequest;
         }
 
-        if (resolve(HtmlCachePathResolver::class)->relativePathForRequest($request) === null) {
+        if (resolve(HtmlCachePathResolver::class)->publishablePathForRequest($request) === null) {
             return HtmlCacheEligibilityReason::UnsafeRequestPath;
         }
 
@@ -671,7 +671,7 @@ final class PageCache
 
     private function getFileFromRequest(Request $request, string $extension = '.html'): ?string
     {
-        $path = resolve(HtmlCachePathResolver::class)->relativePathForRequest($request, $extension);
+        $path = resolve(HtmlCachePathResolver::class)->publishablePathForRequest($request, $extension);
 
         return $path === null ? null : $this->getCachePath($path);
     }

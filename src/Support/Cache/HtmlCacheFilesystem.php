@@ -8,11 +8,22 @@ use RuntimeException;
 
 final class HtmlCacheFilesystem
 {
+    /**
+     * Flysystem's path normaliser refuses any path holding a control or format
+     * character (Unicode category C, such as U+FEFF or a zero-width space) or
+     * invalid UTF-8. Such a path can never be addressed through the page_cache
+     * disk, so it must never become a cache key.
+     */
+    public static function hasUnstorableCharacters(string $path): bool
+    {
+        return preg_match('#\p{C}#u', $path) !== 0;
+    }
+
     public static function normalizeRelativePath(string $cachePath): string
     {
         $normalized = str_replace('\\', '/', $cachePath);
 
-        throw_if($normalized === '' || str_starts_with($normalized, '/') || preg_match('/^[A-Za-z]:/', $normalized) === 1 || str_contains($normalized, "\0"), RuntimeException::class, 'Unable to refresh stale HTML cache; stale row cache path was invalid.');
+        throw_if($normalized === '' || str_starts_with($normalized, '/') || preg_match('/^[A-Za-z]:/', $normalized) === 1 || self::hasUnstorableCharacters($normalized), RuntimeException::class, 'Unable to refresh stale HTML cache; stale row cache path was invalid.');
 
         $segments = array_values(array_filter(explode('/', $normalized), static fn (string $segment): bool => $segment !== ''));
 

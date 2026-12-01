@@ -12,6 +12,7 @@ use Capell\Frontend\Contracts\CacheBypassResolver;
 use Capell\Frontend\Data\RenderHookContributionData;
 use Capell\Frontend\Data\RenderHookFragmentCacheData;
 use Capell\Frontend\Enums\RenderHookLocation;
+use Capell\Frontend\Support\Cache\PrivateFrontendResponse;
 use Capell\Frontend\Support\Render\RenderHookFragmentRegistry;
 use Capell\Frontend\Support\Render\RenderHookRegistry;
 use Capell\Frontend\Support\Routing\FrontendRouteMiddlewareRegistry;
@@ -383,6 +384,56 @@ it('expires stale filesystem cache entries before serving them', function (): vo
 
     expect($pageCache->getCachePage($request))->toBeFalse()
         ->and(File::exists($cachePath))->toBeFalse();
+});
+
+it('sends a page holding a per-visitor fragment no-store even with HTML caching off, so no shared copy keeps it', function (): void {
+    // Bug caught: with caching off, fragments were rendered straight into the page uncaptured, so a page holding one
+    // visitor's region notice kept its route headers and the static export published it to every visitor.
+    config()->set('capell-html-cache.enabled', false);
+    app()->instance(RenderHookFragmentRegistry::class, new RenderHookFragmentRegistry);
+    $registry = new RenderHookRegistry;
+    app()->instance(RenderHookRegistry::class, $registry);
+    $registry->contribute(RenderHookContributionData::extension(
+        location: RenderHookLocation::BodyEnd,
+        extension: new class implements RenderHookExtensionInterface
+        {
+            public function render(RenderHookContext $context): string
+            {
+                return '<aside data-consent-required="true">consent required</aside>';
+            }
+        },
+        owner: 'vendor/request-fragment-disabled',
+        key: 'request-state',
+        cacheSafe: false,
+        fragment: true,
+    ));
+    $request = Request::create('https://example.test/fragment', Symfony\Component\HttpFoundation\Request::METHOD_GET);
+    app()->instance('request', $request);
+
+    $response = resolve(HtmlCacheMiddleware::class)->handle($request, fn (): Response => response(
+        '<main>shell' . $registry->renderAll(RenderHookLocation::BodyEnd) . '</main>',
+        200,
+        ['Content-Type' => 'text/html'],
+    ));
+
+    capell_expect($response->getContent())->toContain('consent required')
+        ->and($response->headers->hasCacheControlDirective('no-store'))->toBeTrue()
+        ->and(PrivateFrontendResponse::isMarked($request, $response))->toBeTrue();
+});
+
+it('sends a page carrying a session token no-store even with HTML caching off', function (): void {
+    // Bug caught: with caching off a page baking in a CSRF token kept its route headers and could be exported.
+    config()->set('capell-html-cache.enabled', false);
+    $request = Request::create('https://example.test/form', Symfony\Component\HttpFoundation\Request::METHOD_GET);
+    app()->instance('request', $request);
+
+    $response = resolve(HtmlCacheMiddleware::class)->handle($request, fn (): Response => response(
+        '<form><input type="hidden" name="_token" value="abcdefghijklmnopqrstuvwxyz0123456789ABCD"></form>',
+        200,
+        ['Content-Type' => 'text/html'],
+    ));
+
+    capell_expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
 });
 
 it('reconstructs the same cached shell for two request-specific fragment states', function (): void {
@@ -931,6 +982,7 @@ it('keeps an authenticated render private when the route itself marks the respon
     // A remember-me cookie signs the visitor in without a session cookie on the request.
     $request = Request::create('https://example.test/about', Symfony\Component\HttpFoundation\Request::METHOD_GET);
     $request->cookies->set('remember_web_59ba36addc2b2f9401580f014c7f58ea4e30989d', 'remembered');
+
     app()->instance('request', $request);
     $request->setUserResolver(fn (): User => User::factory()->create());
 
@@ -1328,6 +1380,28 @@ it('rescans middleware public html when the remembered safety inspection hash do
     capell_expect($inspector->calls)->toBe(1);
 });
 
+it('serves a not found page for a format-character probe without caching it', function (string $url): void {
+    Storage::fake('page_cache');
+    SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $request = Request::create($url, Symfony\Component\HttpFoundation\Request::METHOD_GET);
+    app()->instance('request', $request);
+
+    $response = resolve(HtmlCacheMiddleware::class)->handle(
+        $this->beginCacheRender($request),
+        fn (): Response => response('fresh missing', 404, ['Content-Type' => 'text/html']),
+    );
+
+    // The static error pages under error/ are published at boot; only the site tree holds page entries.
+    $siteRoot = Storage::disk('page_cache')->path('https.example.test');
+
+    capell_expect($response->getStatusCode())->toBe(404)
+        ->and($response->getContent())->toBe('fresh missing')
+        ->and(File::isDirectory($siteRoot) ? File::allFiles($siteRoot, hidden: true) : [])->toBe([]);
+})->with([
+    'byte order mark' => ['https://example.test/%EF%BB%BF/credentials'],
+    'zero-width space' => ['https://example.test/%E2%80%8B/credentials'],
+]);
+
 it('returns cached 404 html with a 404 status code', function (): void {
     Storage::fake('page_cache');
     $siteDomain = SiteDomain::factory()->create([
@@ -1611,7 +1685,7 @@ it('omits Vary when no cache variance is configured', function (): void {
         ->and(resolve(PageCache::class)->shouldCachePage($request, $response))->toBeTrue();
 });
 
-it('caps a route\'s own public stale-while-revalidate when no edge purge is ready', function (): void {
+it("caps a route's own public stale-while-revalidate when no edge purge is ready", function (): void {
     Storage::fake('page_cache');
     config()->set('capell-html-cache.http_cache.unpurged_stale_while_revalidate', 60);
     // With the page cache off the route's own header is what the CDN receives.
@@ -1646,6 +1720,7 @@ it('keeps a signed-in render private when a custom cache-bypass binding skips th
     });
     $request = Request::create('https://example.test/about', Symfony\Component\HttpFoundation\Request::METHOD_GET);
     $request->cookies->set('remember_web_59ba36addc2b2f9401580f014c7f58ea4e30989d', 'remembered');
+
     app()->instance('request', $request);
     $request->setUserResolver(fn (): User => User::factory()->create());
 

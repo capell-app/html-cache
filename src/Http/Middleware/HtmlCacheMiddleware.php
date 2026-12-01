@@ -175,14 +175,22 @@ final class HtmlCacheMiddleware
         }
 
         if (config('capell-html-cache.enabled', true) !== true) {
-            $response = $next($request);
             // Disablement preserves stored artefacts; explicit clears still derive their keys.
-
             if ($request->attributes->get(self::SYNTHETIC_RENDER_ATTRIBUTE) === true) {
-                return $response;
+                return $next($request);
             }
 
-            return $this->applyCacheHeaders($request, $response);
+            // With caching switched off, a plain public page keeps the headers its route sent, because the static
+            // export withholds any no-store response and a plain page is not per-visitor output. Fragments are still
+            // captured, and the page is inspected as a cached one would be, so a page holding a per-visitor fragment,
+            // an authoring surface or a session token is sent no-store and stays out of every shared copy.
+            $response = $this->renderWithFragmentCapture($request, $next);
+
+            if ($this->containsUnsafeSharedHtml($request, $response)) {
+                return $this->privateNoStore($response, $request);
+            }
+
+            return $this->applyCacheHeaders($request, $response, keepOriginHeaders: true);
         }
 
         if ($this->requestsMarkdownRepresentation($request)) {
@@ -477,6 +485,7 @@ final class HtmlCacheMiddleware
         foreach (self::EDGE_CACHE_HEADERS as $header) {
             $response->headers->set($header, 'no-store');
         }
+
         $response->headers->set('Pragma', 'no-cache');
         $response->headers->set('Expires', '0');
 
@@ -778,6 +787,7 @@ final class HtmlCacheMiddleware
         Response $response,
         bool $applySurrogateKey = true,
         bool $forcePublic = false,
+        bool $keepOriginHeaders = false,
     ): Response {
         if (! $forcePublic && $request->attributes->get(self::FRAGMENT_RENDER_FAILED_ATTRIBUTE) === true) {
             return $this->privateNoStore($response, $request);
@@ -808,6 +818,10 @@ final class HtmlCacheMiddleware
 
         if (! $forcePublic && str_contains((string) $response->headers->get('Cache-Control'), 'public')) {
             return $this->capRouteStaleWhileRevalidate($response);
+        }
+
+        if ($keepOriginHeaders) {
+            return $response;
         }
 
         if (! $forcePublic) {

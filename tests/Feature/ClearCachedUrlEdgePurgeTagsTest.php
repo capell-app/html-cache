@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Testing\Fakes\QueueFake;
 use Lorisleiva\Actions\Decorators\JobDecorator;
+use Lorisleiva\Actions\Decorators\UniqueJobDecorator;
 
 require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
 
@@ -170,7 +171,9 @@ function pushedEdgePurges(): array
 
     $purges = [];
 
-    foreach ($queue->pushed(JobDecorator::class, static fn (JobDecorator $job): bool => $job->decorates(PurgeEdgeCacheAction::class)) as $job) {
+    // Edge purges are unique jobs; read both decorators so a regression shows as extra purges.
+    $decorates = static fn (JobDecorator $job): bool => $job->decorates(PurgeEdgeCacheAction::class);
+    foreach ([...$queue->pushed(JobDecorator::class, $decorates)->all(), ...$queue->pushed(UniqueJobDecorator::class, $decorates)->all()] as $job) {
         $purge = $job instanceof JobDecorator ? ($job->getParameters()[0] ?? null) : null;
 
         if ($purge instanceof EdgeCachePurgeData) {
@@ -227,4 +230,26 @@ it('sends a language invalidation\'s lang tag to the edge once', function (): vo
     ClearCachedUrlsForSurrogateKeysAction::run(['lang-en']);
 
     expect(array_map(static fn (EdgeCachePurgeData $purge): array => $purge->tags, pushedEdgePurges()))->toBe([['lang-en']]);
+});
+
+it('queues an identical edge purge once while it waits, and again once it has started', function (): void {
+    Queue::fake();
+
+    // A retried site clear repeats the same purge, sometimes in another order.
+    PurgeEdgeCacheAction::dispatch(new EdgeCachePurgeData(tags: ['page-1', 'url-a'], urls: ['https://example.test/a']));
+    PurgeEdgeCacheAction::dispatch(new EdgeCachePurgeData(tags: ['url-a', 'page-1', 'page-1'], urls: ['https://example.test/a']));
+    PurgeEdgeCacheAction::dispatch(new EdgeCachePurgeData(tags: ['page-2'], urls: ['https://example.test/b']));
+
+    expect(pushedEdgePurges())->toHaveCount(2);
+
+    $queue = Queue::getFacadeRoot();
+    assert($queue instanceof QueueFake);
+    $started = $queue->pushed(UniqueJobDecorator::class)->first();
+    assert($started instanceof UniqueJobDecorator);
+    $started->handle();
+
+    // A change made after the purge started needs its own purge.
+    PurgeEdgeCacheAction::dispatch(new EdgeCachePurgeData(tags: ['page-1', 'url-a'], urls: ['https://example.test/a']));
+
+    expect(pushedEdgePurges())->toHaveCount(3);
 });

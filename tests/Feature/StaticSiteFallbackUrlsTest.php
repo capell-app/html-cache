@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Capell\Core\Enums\UrlTypeEnum;
 use Capell\Core\Models\Language;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\PageUrl;
@@ -75,6 +76,32 @@ it('generates the fallback-language URLs a domain serves for untranslated pages'
         'https://8.8.4.4/about',
     ])
         ->and($totals)->toBe(['8.8.8.8' => 2, '8.8.4.4' => 2]);
+});
+
+it('skips redirect URLs, which answer 3xx and own no HTML', function (): void {
+    $fixture = staticFallbackSite();
+    $about = PageUrl::query()->where('url', '/about')->sole()->pageable;
+    throw_unless($about instanceof Page, RuntimeException::class, 'Expected the /about page.');
+    // The automatic redirect a page rename leaves behind.
+    Model::withoutEvents(fn (): PageUrl => PageUrl::factory()->page($about)->site($fixture['site'])->language(Language::query()->findOrFail($fixture['english']->language_id))->createOne(['url' => '/about-us-old', 'type' => UrlTypeEnum::Redirect]));
+    app()->instance(StaticSiteExtensionRegistry::class, new StaticSiteExtensionRegistry);
+    config(['capell-html-cache.static_generation.internal_requests' => false]);
+    Http::fake(fn () => Http::response('ok', 200));
+
+    $visited = [];
+    $totals = [];
+    (new StaticSiteGenerator($fixture['site']))->process(
+        prepare: function (int $total, SiteDomain $domain) use (&$totals): void {
+            $totals[$domain->domain] = $total;
+        },
+        checkpoint: function (string $url) use (&$visited): void {
+            $visited[] = $url;
+        },
+    );
+
+    expect($visited)->not->toContain('https://8.8.8.8/about-us-old')
+        ->and($visited)->toContain('https://8.8.8.8/about')
+        ->and($totals['8.8.8.8'])->toBe(2);
 });
 
 it('purges the cached French fallback URL when the English translation is edited', function (): void {

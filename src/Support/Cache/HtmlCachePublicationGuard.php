@@ -7,6 +7,8 @@ namespace Capell\HtmlCache\Support\Cache;
 use Capell\Core\Actions\PublicRead\PublishPublicArtefactAction;
 use Capell\Core\Contracts\PublicRead\PublicArtefactFence;
 use Capell\Core\Data\PublicRead\PublicReadStampData;
+use Capell\Core\Exceptions\SiteDomainNotFoundException;
+use Capell\Core\Exceptions\UrlSiteDomainNotFoundException;
 use Capell\Core\Models\Site;
 use Capell\Core\Support\Database\RuntimeSchemaState;
 use Capell\Core\Support\PublicRead\PublicArtefactPermit;
@@ -418,8 +420,14 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
                 [$site] = SiteResolver::resolve($request->fullUrl(), $this->sites ??= SiteLoader::getSites());
                 $key = $site instanceof Site ? $site->getKey() : null;
                 $siteId = is_int($key) ? $key : null;
-            } catch (Throwable) {
-                // An unresolvable site keeps the all-sites stamp, which is the stricter one.
+            } catch (SiteDomainNotFoundException|UrlSiteDomainNotFoundException) {
+                // An address with no site keeps the all-sites stamp, which is the stricter one.
+                $siteId = null;
+            } catch (Throwable $throwable) {
+                // A site that cannot be loaded is a configuration fault to fix, so it is reported;
+                // the request keeps the all-sites stamp.
+                report($throwable);
+
                 $siteId = null;
             }
         }

@@ -4,6 +4,7 @@ All notable changes to `capell-app/html-cache` will be documented in this file.
 
 ## Unreleased
 
+- A request whose site cannot be loaded, such as a site with no translation for the domain's language, is now reported. It keeps the all-sites stamp as before, but the fault used to be dropped without a trace.
 - With HTML caching switched off, a plain public page now keeps the cache headers its route sent instead of being forced to `private, no-store`. The forced header made the static export treat every page as per-visitor output and withhold it, so a site with the cache disabled exported nothing. Fragments are still captured and the page is inspected as a cached one would be, so marked private pages, per-visitor fragments, baked session tokens, authoring surfaces, signed-in requests, sensitive or blocking package output and bypassed requests are still sent `no-store`.
 - Required shared origin storage for multi-node page caches: the topology guard and the "cache clearing configured for every server" health check no longer accept an `http` or `cloudflare` purge driver in place of shared `page_cache` storage, because a clear job only deletes files on its own node and an edge miss could serve withdrawn HTML from another origin. The edge driver still purges on top of shared storage; single-node installations are unchanged.
 - Separate cached responses by request headers listed in the new `cache_vary_headers` option (empty by default, so stored names are unchanged) and invalidate their variants together.

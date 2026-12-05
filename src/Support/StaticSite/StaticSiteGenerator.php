@@ -77,7 +77,7 @@ final class StaticSiteGenerator
                     'blueprint',
                     fn (BuilderContract $query): BuilderContract => $query->enabled()->accessible(),
                 ),
-            ),
+            )->where(fn (Builder $query): Builder => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect)),
         ]);
 
         return (int) $siteDomain->page_urls_count + count($this->fallbackPageUrls($siteDomain));
@@ -133,6 +133,9 @@ final class StaticSiteGenerator
             )
             ->where('site_id', $siteDomain->site_id)
             ->where('language_id', $siteDomain->language_id)
+            // A redirect URL answers 3xx and owns no HTML, so it cannot be generated. Visiting it
+            // stopped internal generation for any site with an automatic rename redirect.
+            ->where(fn (BuilderContract $query): BuilderContract => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect))
             ->orderBy('id')
             ->lazy()
             ->each(function (PageUrl $pageUrl) use ($checkpoint, $siteDomain): void {

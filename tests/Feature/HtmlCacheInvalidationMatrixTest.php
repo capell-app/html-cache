@@ -44,6 +44,7 @@ use Capell\HtmlCache\Tests\Fixtures\InvalidationMatrixOuterHeaders;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
@@ -121,20 +122,18 @@ beforeEach(function (): void {
     config()->set('capell-html-cache.stateless_pagination.max_variants_per_path', 100);
 });
 
-// Compare the complete inventory, rather than selected filenames: missing targets,
-// collateral eviction, lost historical keys and changed neighbour bytes all fail.
-it('invalidates exactly the selected URL scope across the complete entry point matrix', function (string $entry, string $targetPath, ?string $fragment): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
-    $neighbour = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'neighbour.test', 'path' => null]);
-    $page = Page::factory()->recycle($domain->site)->withTranslations()->create();
-    bindHtmlCacheFrontendContext($page);
-    $page->pageUrls()->delete();
+function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain, SiteDomain $neighbour, Page $page, string $entry, string $targetPath, ?string $fragment, bool $reuseSeed): void
+{
     $paths = resolve(HtmlCachePathResolver::class);
     $targetUrl = 'https://example.test' . $targetPath;
     $target = null;
     $targetFiles = [];
     $targetRequests = [];
     $seedOwners = [];
+    // The seeded artefact inventory does not depend on the selected target, so
+    // later scenarios restore the first scenario's verified bytes instead of
+    // rendering the same 84 cache writes again.
+    $seededInventory = $reuseSeed ? invalidationMatrixSeededInventory() : null;
     $urlEntry = ! str_starts_with($entry, 'middleware ') && $entry !== 'retirement';
     $supported = $paths->hasSafeKey($targetUrl);
     $targetPathRequest = Request::create($targetUrl);
@@ -169,8 +168,9 @@ it('invalidates exactly the selected URL scope across the complete entry point m
                     // artefact merely because their query cannot produce a suffix.
                     $files = ['https.' . $owner->domain . '/page~unsupported-' . ($seedFragment ?? 'full') . '.html'];
                 } else {
-                    foreach ([200, 404] as $status) {
-                        expect(resolve(PageCache::class)->cache($this->beginCacheRender($request), response('old:' . $url . ':' . ($seedFragment ?? 'full') . ':' . $status, $status, ['Content-Type' => 'text/html'])))->toBeTrue();
+                    foreach ($seededInventory === null ? [200, 404] : [] as $status) {
+                        resolve(HtmlCachePublicationGuard::class)->capture($request);
+                        expect(resolve(PageCache::class)->cache($request, response('old:' . $url . ':' . ($seedFragment ?? 'full') . ':' . $status, $status, ['Content-Type' => 'text/html'])))->toBeTrue();
                     }
                     $files = [
                         $paths->pathForRequestUrl($request, $owner),
@@ -199,9 +199,11 @@ it('invalidates exactly the selected URL scope across the complete entry point m
                     $ownerKey = $url . ':' . ($seedFragment ?? 'full');
                     expect($seedOwners[$file] ?? $ownerKey)->toBe($ownerKey, 'Distinct URL/fragment owners must never share a stored key: ' . $file);
                     $seedOwners[$file] = $ownerKey;
-                    $body = 'old:' . $file;
-                    Storage::disk('page_cache')->put($file, $body);
-                    Storage::disk('page_cache')->put($file . PageCache::FRAGMENT_METADATA_EXTENSION, json_encode(new RenderHookFragmentCacheData($body, [])->metadata(), JSON_THROW_ON_ERROR));
+                    if ($seededInventory === null) {
+                        $body = 'old:' . $file;
+                        Storage::disk('page_cache')->put($file, $body);
+                        Storage::disk('page_cache')->put($file . PageCache::FRAGMENT_METADATA_EXTENSION, json_encode(new RenderHookFragmentCacheData($body, [])->metadata(), JSON_THROW_ON_ERROR));
+                    }
                     $pagePathRequest = Request::create($url);
                     $pagePathRequest->query->replace([]);
                     // Opaque legacy hashes cannot distinguish fragments from untracked
@@ -219,6 +221,20 @@ it('invalidates exactly the selected URL scope across the complete entry point m
         }
     }
     assert($target instanceof CachedModelUrl);
+    if ($seededInventory === null) {
+        // Every test case renders its first scenario for real and proves the
+        // reusable inventory still matches those freshly rendered bytes.
+        $rendered = invalidationMatrixFiles();
+        $previous = invalidationMatrixSeededInventory();
+        if ($previous !== null) {
+            expect($rendered)->toBe($previous);
+        }
+        invalidationMatrixSeededInventory($rendered);
+    } else {
+        foreach ($seededInventory as $file => $contents) {
+            Storage::disk('page_cache')->put($file, $contents);
+        }
+    }
     $beforeFiles = invalidationMatrixFiles();
     expect($beforeFiles)->toHaveCount(332);
     $beforeRows = invalidationMatrixRows();
@@ -290,7 +306,7 @@ it('invalidates exactly the selected URL scope across the complete entry point m
     } elseif ($entry === 'PageCache forget') {
         expect($cache->forget($request->getRequestUri()))->toBe($supported);
     } elseif ($entry === 'CLI clear') {
-        $this->artisan('capell:html-cache:clear', ['slug' => $request->getRequestUri()])->assertSuccessful();
+        $test->artisan('capell:html-cache:clear', ['slug' => $request->getRequestUri()])->assertSuccessful();
     } else {
         if ($entry === 'middleware serve' && $supported) {
             $served = resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): never => throw new RuntimeException('A seeded cache hit must not render origin.'));
@@ -383,6 +399,73 @@ it('invalidates exactly the selected URL scope across the complete entry point m
     }
     expect(array_diff_key(invalidationMatrixFiles(), array_fill_keys($targetFiles, true)))->toBe($expectedFiles)
         ->and(array_intersect_key(invalidationMatrixRows(), $expectedRows))->toBe($expectedRows);
+}
+
+/**
+ * @param  array<string, string>|null  $record
+ * @return array<string, string>|null
+ */
+function invalidationMatrixSeededInventory(?array $record = null): ?array
+{
+    static $inventory = null;
+    if ($record !== null) {
+        $inventory = $record;
+    }
+
+    return $inventory;
+}
+
+function resetInvalidationMatrixScenarioState(): void
+{
+    Storage::fake('page_cache');
+    Queue::fake();
+    config()->set('capell-html-cache.enabled', true);
+    config()->set('capell-html-cache.write_enabled', true);
+    config()->set('capell-html-cache.minify_html', false);
+    config()->set('capell-html-cache.request_coalescing.enabled', false);
+    config()->set('capell-html-cache.origin_swr.enabled', false);
+    config()->set('capell-html-cache.bypass', ['paths' => [], 'cookies' => [], 'headers' => []]);
+    config()->set('capell-html-cache.stateless_pagination.enabled', true);
+    config()->set('capell-html-cache.stateless_pagination.params', ['page']);
+    config()->set('capell-html-cache.stateless_pagination.max_variants_per_path', 100);
+    config()->set('capell-html-cache.static_generation.internal_requests', false);
+}
+
+// Compare the complete inventory, rather than selected filenames: missing targets,
+// collateral eviction, lost historical keys and changed neighbour bytes all fail.
+// One test per entry point boots the application once and runs every URL/fragment
+// scenario inside a rolled-back savepoint with fresh storage, queue and config.
+it('invalidates exactly the selected URL scope across the complete entry point matrix', function (string $entry): void {
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $neighbour = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'neighbour.test', 'path' => null]);
+    $page = Page::factory()->recycle($domain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    $page->pageUrls()->delete();
+    $fragmentRegistry = resolve(RenderHookFragmentRegistry::class);
+    $hookRegistry = resolve(RenderHookRegistry::class);
+    $staticRegistry = resolve(StaticSiteExtensionRegistry::class);
+    $connection = DB::connection();
+    $scenarios = 0;
+
+    foreach (['/page', '/index', '/space%20name', '/page?page=2', '/page?page=3', '/page?preview=1'] as $targetPath) {
+        foreach (['full response' => null, 'articles fragment' => 'articles', 'navigation fragment' => 'navigation'] as $fragmentLabel => $fragment) {
+            resetInvalidationMatrixScenarioState();
+            app()->instance(RenderHookFragmentRegistry::class, $fragmentRegistry);
+            app()->instance(RenderHookRegistry::class, $hookRegistry);
+            app()->instance(StaticSiteExtensionRegistry::class, $staticRegistry);
+            $connection->beginTransaction();
+            try {
+                invalidationMatrixScenario($this, $domain, $neighbour, $page, $entry, $targetPath, $fragment, reuseSeed: $scenarios > 0);
+            } catch (Throwable $exception) {
+                throw new RuntimeException(sprintf('Matrix scenario "%s" / "%s" / "%s" failed: %s', $entry, $targetPath, $fragmentLabel, $exception->getMessage()), previous: $exception);
+            } finally {
+                $connection->rollBack();
+            }
+            $scenarios++;
+        }
+    }
+
+    expect($scenarios)->toBe(18);
 })->with([
     'middleware store', 'middleware serve', 'queued refresh', 'process-stale', 'static generation',
     'middleware CSRF safety', 'middleware authoring safety', 'middleware synthetic 301',
@@ -390,8 +473,7 @@ it('invalidates exactly the selected URL scope across the complete entry point m
     'middleware disabled 301', 'middleware disabled 308',
     'retirement', 'string clear', 'row clear', 'PageCache forget', 'CLI clear',
     'model mark-stale', 'site mark-stale', 'all mark-stale', 'frontend-authoring clear',
-])->with(['/page', '/index', '/space%20name', '/page?page=2', '/page?page=3', '/page?preview=1'])
-    ->with(['full response' => null, 'articles fragment' => 'articles', 'navigation fragment' => 'navigation']);
+]);
 
 it('guards retirement on a natural middleware HTML safety miss', function (int $status, bool $suppressPurge, bool $visitor, bool $privatePolicy): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);

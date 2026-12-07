@@ -37,17 +37,20 @@
     "contributes": [
         {
             "type": "admin-resource",
+            "label": "Cached pages",
             "class": "Capell\\HtmlCache\\Manifest\\HtmlCacheAdminResourcesContribution",
             "resourceClass": "Capell\\HtmlCache\\Filament\\Resources\\CachedModelUrls\\CachedModelUrlResource"
         },
         {
             "type": "admin-page",
+            "label": "Maintenance cache",
             "class": "Capell\\HtmlCache\\Manifest\\HtmlCacheAdminPagesContribution",
             "pageClass": "Capell\\HtmlCache\\Filament\\Pages\\MaintenanceCachePage",
             "labelKey": "capell-html-cache::admin.maintenance_cache"
         },
         {
             "type": "admin-page",
+            "label": "Uncached public pages",
             "class": "Capell\\HtmlCache\\Manifest\\HtmlCacheAdminPagesContribution",
             "pageClass": "Capell\\HtmlCache\\Filament\\Pages\\UncachedPagesPage",
             "labelKey": "capell-html-cache::admin.uncached_pages"
@@ -121,6 +124,9 @@
             ]
         }
     ],
+    "uninstall": {
+        "dataBehaviour": "keeps"
+    },
     "database": {
         "migrations": true,
         "settings": false,

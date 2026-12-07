@@ -2,12 +2,8 @@
 
 declare(strict_types=1);
 
-use Capell\Core\Contracts\Themes\ThemePreviewRendererInterface;
-use Capell\Core\Models\Language;
-use Capell\Core\Models\Page;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
-use Capell\Core\Models\Theme;
 use Capell\HtmlCache\Actions\EnsureHtmlCachePermissionsAction;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\Tests\Fixtures\Models\User;
@@ -15,7 +11,6 @@ use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
-use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Creates one site with a single default domain, ready to be targeted by
@@ -96,25 +91,4 @@ function flushPendingAfterCommitCallbacks(): void
     /** @var DatabaseTransactionsManager $manager */
     $manager = app('db.transactions');
     $manager->getPendingTransactions()->last()?->executeCallbacks();
-}
-
-/**
- * Binds a fake theme renderer so `GenerateMaintenancePageCacheAction` can run
- * end to end (rendering, storing, and recording the maintenance page in the
- * manifest) without a real theme.
- */
-function fakeMaintenanceThemeRenderer(): void
-{
-    app()->instance(ThemePreviewRendererInterface::class, new class implements ThemePreviewRendererInterface
-    {
-        public function render(
-            Theme $theme,
-            Site $site,
-            Page $page,
-            ?Language $language = null,
-            ?SiteDomain $siteDomain = null,
-        ): Response {
-            return new Response('<h1>Maintenance</h1>');
-        }
-    });
 }

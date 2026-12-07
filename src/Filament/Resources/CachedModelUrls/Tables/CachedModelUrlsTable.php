@@ -35,24 +35,20 @@ final class CachedModelUrlsTable
                 ? __('capell-html-cache::admin.cache_map_empty_selected_site')
                 : __('capell-html-cache::admin.cache_map_empty'))
             ->columns([
+                TextColumn::make('cacheable')
+                    ->label(__('capell-html-cache::admin.resource'))
+                    ->state(fn (CachedModelUrl $record): string => $record->cacheableLabel())
+                    ->description(fn (CachedModelUrl $record): string => $record->path),
                 TextColumn::make('url')
                     ->label(__('capell-html-cache::admin.url'))
                     ->searchable(query: self::applyUrlHashSearch(...))
                     ->copyable()
-                    ->limit(80)
-                    ->wrap(),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('cacheable_type')
                     ->label(__('capell-html-cache::admin.model'))
                     ->searchable()
-                    ->formatStateUsing(fn (string $state): string => class_basename($state)),
-                TextColumn::make('cacheable')
-                    ->label(__('capell-html-cache::admin.resource'))
-                    ->state(fn (CachedModelUrl $record): string => $record->cacheableLabel())
-                    ->description(fn (CachedModelUrl $record): string => sprintf(
-                        '%s #%s',
-                        class_basename($record->cacheable_type),
-                        (string) $record->cacheable_id,
-                    )),
+                    ->formatStateUsing(fn (string $state): string => class_basename($state))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('cacheable_id')
                     ->label(__('capell-html-cache::admin.model_id'))
                     ->searchable()

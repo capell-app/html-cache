@@ -21,9 +21,11 @@ final class GenerateMaintenancePagesJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
+    public const int TIMEOUT_SECONDS = 600;
+
     public int $tries = 1;
 
-    public int $timeout = 600;
+    public int $timeout = self::TIMEOUT_SECONDS;
 
     /** @param list<int> $siteIds */
     public function __construct(
@@ -41,16 +43,20 @@ final class GenerateMaintenancePagesJob implements ShouldBeUnique, ShouldQueue
 
     public function handle(): void
     {
+        // Claim atomically: a run failed as stalled in the meantime must not start.
+        $claimed = HtmlCacheGenerationRun::query()
+            ->whereKey($this->runId)
+            ->where('status', HtmlCacheGenerationRun::STATUS_PENDING)
+            ->update([
+                'status' => HtmlCacheGenerationRun::STATUS_RUNNING,
+                'started_at' => now(),
+            ]);
+
         $run = HtmlCacheGenerationRun::query()->find($this->runId);
 
-        if (! $run instanceof HtmlCacheGenerationRun || $run->status !== HtmlCacheGenerationRun::STATUS_PENDING) {
+        if ($claimed === 0 || ! $run instanceof HtmlCacheGenerationRun) {
             return;
         }
-
-        $run->update([
-            'status' => HtmlCacheGenerationRun::STATUS_RUNNING,
-            'started_at' => now(),
-        ]);
 
         foreach ($this->siteIds as $siteId) {
             $this->generateSite($run, $siteId);
@@ -59,12 +65,17 @@ final class GenerateMaintenancePagesJob implements ShouldBeUnique, ShouldQueue
         $run->refresh();
         $failed = $run->failed_sites > 0;
 
-        $run->update([
-            'status' => $failed ? HtmlCacheGenerationRun::STATUS_FAILED : HtmlCacheGenerationRun::STATUS_COMPLETED,
-            'finished_at' => now(),
-        ]);
+        // Only finish a run this worker still owns: the stall sweeper may already have failed it.
+        $finished = HtmlCacheGenerationRun::query()
+            ->whereKey($this->runId)
+            ->where('status', HtmlCacheGenerationRun::STATUS_RUNNING)
+            ->whereNull('finished_at')
+            ->update([
+                'status' => $failed ? HtmlCacheGenerationRun::STATUS_FAILED : HtmlCacheGenerationRun::STATUS_COMPLETED,
+                'finished_at' => now(),
+            ]);
 
-        if ($failed) {
+        if ($failed || $finished === 0) {
             return;
         }
 

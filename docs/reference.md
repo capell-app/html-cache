@@ -63,6 +63,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `CacheCoverageUrlsFilamentWidget`
 - `HtmlCacheOverviewFilamentWidget`
 - `HtmlCacheStaleQueueFilamentWidget`
+- `PageCacheStatsWidget`
 
 ### Livewire components
 
@@ -114,6 +115,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `EnableSiteMaintenanceOverrideAction`
 - `EnsureHtmlCachePermissionsAction`
 - `ExpireOverdueStaleCachedUrlsAction`
+- `FailStalledMaintenanceGenerationRunsAction`
 - `ForgetCachedUrlAction`
 - `ForgetCoveredEdgePurgeDropsAction`
 - `GenerateStaticSiteAction`
@@ -137,6 +139,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `QueueEdgeCachePurgeAction`
 - `QueueMaintenancePageGenerationAction`
 - `ReadHtmlCacheRequestMetricsAction`
+- `ReadMaintenancePagePreviewAction`
 - `RecordCachedModelUrlsAction`
 - `RecordHtmlCacheHitAction`
 - `RecordHtmlCacheRequestObservationAction`

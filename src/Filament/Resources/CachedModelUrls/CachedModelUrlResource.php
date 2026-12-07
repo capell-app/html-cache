@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Filament\Resources\CachedModelUrls;
 
 use BackedEnum;
-use Capell\Admin\Enums\NavigationGroupEnum;
-use Capell\Admin\Filament\Pages\SiteHealthPage;
 use Capell\Admin\Support\SiteScope;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\HtmlCache\Filament\Resources\CachedModelUrls\Pages\ListCachedModelUrls;
@@ -87,17 +85,13 @@ final class CachedModelUrlResource extends Resource
         return (string) __('capell-html-cache::admin.cached_model_urls');
     }
 
+    /**
+     * Reached from the Pages list stats, not the sidebar.
+     */
     #[Override]
-    public static function getNavigationGroup(): NavigationGroupEnum
+    public static function shouldRegisterNavigation(): bool
     {
-        // Site Health children must share its group to nest beneath it.
-        return SiteHealthPage::getNavigationGroup();
-    }
-
-    #[Override]
-    public static function getNavigationParentItem(): ?string
-    {
-        return SiteHealthPage::canAccess() ? SiteHealthPage::getNavigationLabel() : null;
+        return false;
     }
 
     #[Override]

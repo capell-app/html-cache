@@ -135,7 +135,8 @@ it('writes files in the public artefact stores only where a publication permit i
                     // Facade writes reach a filesystem only through File or Storage.
                     $node instanceof StaticCall => $node->class instanceof Name && in_array($node->class->getLast(), ['File', 'Storage'], true)
                         && $node->name instanceof Node\Identifier && in_array($node->name->toString(), $this->writes, true),
-                    $node instanceof MethodCall => $node->name instanceof Node\Identifier && in_array($node->name->toString(), $this->writes, true)
+                    // Every filesystem write names a path, so an argument-less call such as Carbon's copy() is not one.
+                    $node instanceof MethodCall => $node->name instanceof Node\Identifier && in_array($node->name->toString(), $this->writes, true) && $node->args !== []
                         && ! ($node->var instanceof Node\Expr\PropertyFetch && $node->var->name instanceof Node\Identifier && in_array($node->var->name->toString(), ['attributes', 'query', 'headers', 'cache'], true)),
                     $node instanceof FuncCall => $node->name instanceof Name && in_array($node->name->toLowerString(), $this->functions, true),
                     default => false,

@@ -11,6 +11,7 @@ use Capell\Admin\Contracts\DashboardSettingsContributor;
 use Capell\Admin\Contracts\Diagnostics\SiteHealthReportExtender;
 use Capell\Admin\Contracts\Diagnostics\SiteHealthWidget;
 use Capell\Admin\Contracts\EditorImpact\EditorImpactConsequencePlanner;
+use Capell\Admin\Contracts\Extenders\PageResourceWidgetExtender;
 use Capell\Admin\Contracts\Extenders\PageTableExtender;
 use Capell\Admin\Contracts\Extenders\SiteHeaderActionExtender;
 use Capell\Admin\Enums\DashboardEnum;
@@ -80,6 +81,7 @@ use Capell\HtmlCache\Support\Admin\HtmlCacheSiteHealthReportExtender;
 use Capell\HtmlCache\Support\Admin\HtmlCacheSiteHealthWidget;
 use Capell\HtmlCache\Support\Admin\HtmlCacheStaticSiteGenerationDispatcher;
 use Capell\HtmlCache\Support\Admin\MaintenanceAdminTool;
+use Capell\HtmlCache\Support\Admin\PageCachePageResourceWidgetExtender;
 use Capell\HtmlCache\Support\Cache\HtmlCacheFilesystem;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
@@ -380,6 +382,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         $this->app->bind(MaintenanceSiteHeaderActionExtender::class);
 
         $this->app->tag(PageCachePageTableExtender::class, PageTableExtender::TAG);
+        $this->app->tag(PageCachePageResourceWidgetExtender::class, PageResourceWidgetExtender::TAG);
         $this->app->tag(HtmlCacheAdminCacheCleaner::class, AdminCacheCleaner::TAG);
         $this->app->tag(HtmlCacheSiteHealthReportExtender::class, SiteHealthReportExtender::TAG);
         $this->app->tag(HtmlCacheSiteHealthWidget::class, SiteHealthWidget::TAG);

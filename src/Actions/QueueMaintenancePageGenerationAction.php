@@ -32,6 +32,8 @@ final class QueueMaintenancePageGenerationAction
             ->values()
             ->all();
 
+        FailStalledMaintenanceGenerationRunsAction::run();
+
         $run = Cache::lock('capell-html-cache:maintenance-generation:start', 10)->get(function () use ($siteIds, $enableGlobal, $secret, $activateSiteId): HtmlCacheGenerationRun {
             throw_if(
                 HtmlCacheGenerationRun::query()->whereIn('status', [

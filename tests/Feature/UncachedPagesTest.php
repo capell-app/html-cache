@@ -38,6 +38,8 @@ use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
+require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
+
 uses(HtmlCacheTestCase::class);
 
 it('shows the same measured metrics in the admin inventory and URL diagnostics without recording an inspection', function (): void {

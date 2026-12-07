@@ -5,9 +5,9 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "942dadeddd846af485183442c2ff0bf404052b43",
+                "commit": "374127cf44e5a60e50f1fc1f17e4ed7b940fa8f9",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "645902c14b8654410267b2e419d4bc7bd05e2e015bb27fba1b1fde02f6d1d4b1",
+                    "Providers/HtmlCacheServiceProvider.php": "942bd7e029738b586ad532c016c42e27bd856c5baba1452443a10bf4c96e1671",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": null
@@ -1257,6 +1257,9 @@
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
                     ],
+                    "capell-admin:page-resource-widget-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
+                    ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
                     ],
@@ -1286,6 +1289,9 @@
                     ],
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
+                    ],
+                    "capell-admin:page-resource-widget-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
                     ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
@@ -2066,9 +2072,9 @@
         "cache-enabled": {
             "source": {
                 "ref": "HEAD",
-                "commit": "942dadeddd846af485183442c2ff0bf404052b43",
+                "commit": "374127cf44e5a60e50f1fc1f17e4ed7b940fa8f9",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "645902c14b8654410267b2e419d4bc7bd05e2e015bb27fba1b1fde02f6d1d4b1",
+                    "Providers/HtmlCacheServiceProvider.php": "942bd7e029738b586ad532c016c42e27bd856c5baba1452443a10bf4c96e1671",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": "packages/html-cache/tests/Integration/Providers/Fixtures/cache-enabled.php"
@@ -3314,6 +3320,9 @@
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
                     ],
+                    "capell-admin:page-resource-widget-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
+                    ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
                     ],
@@ -3343,6 +3352,9 @@
                     ],
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
+                    ],
+                    "capell-admin:page-resource-widget-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
                     ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"

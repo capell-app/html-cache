@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Capell\Admin\Contracts\Cache\StaticSiteGenerationDispatcher;
 use Capell\Admin\Filament\Pages\SiteHealthPage;
 use Capell\Core\Actions\VisitUrlAction;
-use Capell\Core\Contracts\Themes\ThemePreviewRendererInterface;
 use Capell\Core\Events\UrlVisitFailed;
 use Capell\Core\Exceptions\UrlVisitFailedException;
 use Capell\Core\Facades\CapellCore;
@@ -63,6 +62,7 @@ use Capell\HtmlCache\Tests\Support\PublishesStaticPages;
 use Capell\Tests\Fixtures\Models\User as CapellUser;
 use Capell\Tests\Support\Filament\AdminSurfaceAssertions;
 use Filament\Notifications\Notification;
+use Filament\Tables\Filters\TernaryFilter;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Filesystem\Filesystem as FilesystemContract;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
@@ -824,11 +824,15 @@ it('covers page cache notification trait and page table extension helpers', func
     auth()->forgetUser();
 
     $extender = new PageCachePageTableExtender;
+    $filters = $extender->getFilters();
 
     expect($component->events[0]['event'])->toBe('close-notification')
         ->and($extender->getColumns())->toHaveCount(1)
         ->and($extender->getBulkActions())->toBe([])
-        ->and($extender->getFilters())->toBe([])
+        ->and($filters)->toHaveCount(1)
+        ->and($filters[0])->toBeInstanceOf(TernaryFilter::class)
+        ->and($filters[0]->getName())->toBe('html_cached')
+        ->and($filters[0]->getLabel())->toBe('Cached')
         ->and((new MaintenanceAdminTool)->render())->toBe('');
 });
 
@@ -1111,18 +1115,6 @@ it('shows no maintenance cache page header action when there is no actor or acce
 it('prepares and toggles site maintenance cache state through the typed actions', function (): void {
     $siteDomain = htmlCacheResidualCoverageSiteDomain('maintenance-toggle.test');
     $this->actingAs(htmlCacheMaintenanceUser(collect([(int) $siteDomain->site_id])));
-    app()->instance(ThemePreviewRendererInterface::class, new class implements ThemePreviewRendererInterface
-    {
-        public function render(
-            Theme $theme,
-            Site $site,
-            Page $page,
-            ?Language $language = null,
-            ?SiteDomain $siteDomain = null,
-        ): Response {
-            return new Response('<h1>Maintenance</h1>');
-        }
-    });
 
     $page = new MaintenanceCachePage;
 
@@ -1167,18 +1159,6 @@ it('scopes maintenance cache page site operations to assigned sites', function (
     $assignedSiteDomain = htmlCacheResidualCoverageSiteDomain('maintenance-assigned.test');
     $unassignedSiteDomain = htmlCacheResidualCoverageSiteDomain('maintenance-unassigned.test');
     $page = new MaintenanceCachePage;
-    app()->instance(ThemePreviewRendererInterface::class, new class implements ThemePreviewRendererInterface
-    {
-        public function render(
-            Theme $theme,
-            Site $site,
-            Page $page,
-            ?Language $language = null,
-            ?SiteDomain $siteDomain = null,
-        ): Response {
-            return new Response('<h1>Maintenance</h1>');
-        }
-    });
 
     $this->actingAs(htmlCacheMaintenanceUser(collect([(int) $assignedSiteDomain->site_id])));
 

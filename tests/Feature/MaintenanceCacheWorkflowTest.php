@@ -2,18 +2,16 @@
 
 declare(strict_types=1);
 
-use Capell\Core\Contracts\Themes\ThemePreviewRendererInterface;
-use Capell\Core\Models\Language;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\Site;
-use Capell\Core\Models\SiteDomain;
-use Capell\Core\Models\Theme;
+use Capell\Frontend\Actions\RenderPlainMaintenancePageAction;
 use Capell\Frontend\Support\Maintenance\MaintenanceManifestStore;
 use Capell\HtmlCache\Actions\BuildMaintenanceCacheOverviewAction;
 use Capell\HtmlCache\Actions\DisableGlobalMaintenanceAction;
 use Capell\HtmlCache\Actions\DisableSiteMaintenanceOverrideAction;
 use Capell\HtmlCache\Actions\EnableGlobalMaintenanceAction;
 use Capell\HtmlCache\Actions\EnableSiteMaintenanceOverrideAction;
+use Capell\HtmlCache\Actions\FailStalledMaintenanceGenerationRunsAction;
 use Capell\HtmlCache\Actions\PrepareMaintenanceCacheAction;
 use Capell\HtmlCache\Actions\PrepareSiteMaintenanceCacheAction;
 use Capell\HtmlCache\Contracts\CachePurger;
@@ -29,12 +27,12 @@ use Capell\HtmlCache\Jobs\GenerateMaintenancePagesJob;
 use Capell\HtmlCache\Models\HtmlCacheGenerationRun;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Capell\Tests\Fixtures\Models\User;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
-use Symfony\Component\HttpFoundation\Response;
 
 require_once __DIR__ . '/../Support/MaintenanceCacheWorkflowTestSupport.php';
 
@@ -282,8 +280,6 @@ it('refuses to prepare when the actor has no accessible enabled sites', function
 });
 
 it('prepares only the actor accessible enabled sites, leaving others untouched', function (): void {
-    fakeMaintenanceThemeRenderer();
-
     $assignedSiteDomain = maintenanceCacheSiteDomain('assigned-prepare.test');
     $otherSiteDomain = maintenanceCacheSiteDomain('other-prepare.test');
     $manager = maintenanceCacheSiteManager([$assignedSiteDomain->site]);
@@ -330,8 +326,6 @@ it('denies preparing a site outside the actor assigned sites', function (): void
 });
 
 it('prepares a single site and records the generated timestamp', function (): void {
-    fakeMaintenanceThemeRenderer();
-
     $siteDomain = maintenanceCacheSiteDomain('single-site-prepare.test');
     $manager = maintenanceCacheSiteManager([$siteDomain->site]);
 
@@ -358,8 +352,6 @@ it('refuses to enable a site override before the site has been prepared', functi
 });
 
 it('enables a site override with an exact scoped edge purge, and is idempotent', function (): void {
-    fakeMaintenanceThemeRenderer();
-
     $siteDomain = maintenanceCacheSiteDomain('enable-override.test');
     $manager = maintenanceCacheSiteManager([$siteDomain->site]);
     $siteId = (int) $siteDomain->site_id;
@@ -387,7 +379,6 @@ it('enables a site override with an exact scoped edge purge, and is idempotent',
 });
 
 it('re-checks readiness before enabling a site override that was concurrently cleared', function (): void {
-    fakeMaintenanceThemeRenderer();
     bindRecordingCachePurger();
 
     $siteDomain = maintenanceCacheSiteDomain('concurrent-clear.test');
@@ -477,7 +468,6 @@ it('refuses to enable global maintenance a second time while it is already activ
 });
 
 it('enables global maintenance end to end: generates, flips the manifest, downs Artisan, and queues the bypass cookie', function (): void {
-    fakeMaintenanceThemeRenderer();
     bindRecordingCachePurger();
 
     $globalAdmin = User::factory()->create();
@@ -588,8 +578,6 @@ it('shows exactly the applicable global header action for each state', function 
 });
 
 it('scopes site rows and actions to the actor accessible sites', function (): void {
-    fakeMaintenanceThemeRenderer();
-
     $assignedSiteDomain = maintenanceCacheSiteDomain('assigned-row.test');
     $unassignedSiteDomain = maintenanceCacheSiteDomain('unassigned-row.test');
     $manager = maintenanceCacheSiteManager([$assignedSiteDomain->site]);
@@ -622,8 +610,6 @@ it('scopes site rows and actions to the actor accessible sites', function (): vo
 });
 
 it('notifies success when a site override is enabled and disabled through the page', function (): void {
-    fakeMaintenanceThemeRenderer();
-
     $siteDomain = maintenanceCacheSiteDomain('page-notify.test');
     $manager = maintenanceCacheSiteManager([$siteDomain->site]);
     test()->actingAs($manager);
@@ -655,20 +641,20 @@ it('warns instead of failing when enabling a site override before it is prepared
 
 it('refreshes queued preparation without redispatch and removes polling at terminal state', function (): void {
     Queue::fake();
-    fakeMaintenanceThemeRenderer();
     $domain = maintenanceCacheSiteDomain('live-progress.test');
     $manager = maintenanceCacheSiteManager([$domain->site]);
     test()->actingAs($manager);
     $page = Livewire::test(MaintenanceCachePage::class)->callAction('prepare')
-        ->assertSee(MaintenanceCacheStatus::Preparing->label())
-        ->assertSeeHtml('wire:poll.5s="refreshStatus"');
+        ->assertSee(MaintenanceSiteStatus::Preparing->label())
+        ->assertSeeHtml('wire:poll.5s="refreshStatus"')
+        ->assertDontSee('This screen updates automatically');
     $run = HtmlCacheGenerationRun::query()->sole();
     $page->call('refreshStatus')->assertSeeHtml('wire:poll.5s="refreshStatus"');
     $run->update(['status' => HtmlCacheGenerationRun::STATUS_RUNNING, 'completed_sites' => 1]);
-    $page->call('refreshStatus')->assertSee(__('capell-html-cache::admin.maintenance_run_progress', ['completed' => 1, 'total' => 1]));
+    $page->call('refreshStatus')->assertSee(MaintenanceSiteStatus::Preparing->label());
     $run->update(['status' => HtmlCacheGenerationRun::STATUS_PENDING, 'completed_sites' => 0]);
     new GenerateMaintenancePagesJob($run->id, [(int) $domain->site_id])->handle();
-    $page->call('refreshStatus')->assertSee(MaintenanceCacheStatus::Ready->label())
+    $page->call('refreshStatus')->assertSee(MaintenanceSiteStatus::Generated->label())
         ->assertDontSeeHtml('wire:poll.5s="refreshStatus"');
     Queue::assertPushed(GenerateMaintenancePagesJob::class, 1);
 });
@@ -716,7 +702,6 @@ it('keeps status actions and polling coherent when preparation finishes between 
     // so another projection for the view reproduces the completion race.
     $state->interleave = true;
     $page->call('refreshStatus')
-        ->assertSee(MaintenanceCacheStatus::Preparing->label())
         ->assertSeeHtml('wire:poll.5s="refreshStatus"');
     $instance = $page->instance();
     throw_unless($instance instanceof MaintenanceCachePage, RuntimeException::class);
@@ -725,7 +710,6 @@ it('keeps status actions and polling coherent when preparation finishes between 
     $state->interleave = false;
     $projection = $terminal;
     $page->call('refreshStatus')
-        ->assertSee($terminal->status->label())
         ->assertActionVisible($failed ? 'prepare' : 'review-and-enable')
         ->assertDontSeeHtml('wire:poll.5s="refreshStatus"');
 })->with(['ready' => false, 'failed' => true]);
@@ -741,7 +725,6 @@ it('projects only accessible preparation failures safely and clears them after a
     ]);
     $page = Livewire::test(MaintenanceCachePage::class)
         ->assertSee(__('capell-html-cache::admin.preparation_site_failed', ['site' => $domain->site->name]))
-        ->assertSee(__('capell-html-cache::admin.preparation_worker_failed'))
         ->assertSee(__('capell-html-cache::admin.preparation_template_recovery'))
         ->assertDontSee('private-secret')->assertDontSee('job-secret')->assertDontSee('hidden secret')
         ->assertDontSee('hidden-failure.test');
@@ -749,7 +732,7 @@ it('projects only accessible preparation failures safely and clears them after a
         'status' => HtmlCacheGenerationRun::STATUS_COMPLETED, 'site_ids' => [(int) $domain->site_id],
         'total_sites' => 1, 'completed_sites' => 1, 'finished_at' => now()->addSecond(),
     ]);
-    $page->call('refreshStatus')->assertDontSee(__('capell-html-cache::admin.preparation_worker_failed'));
+    $page->call('refreshStatus')->assertDontSee(__('capell-html-cache::admin.preparation_site_failed', ['site' => $domain->site->name]));
     expect($run->refresh()->errors)->toHaveCount(3);
 });
 
@@ -774,15 +757,13 @@ it('shows a real two-site worker failure and clears its safe display after a suc
     $good = maintenanceCacheSiteDomain('working-worker.test');
     $bad = maintenanceCacheSiteDomain('broken-worker.test');
     test()->actingAs(maintenanceCacheSiteManager([$good->site, $bad->site]));
-    $renderer = Mockery::mock(ThemePreviewRendererInterface::class);
-    $renderer->shouldReceive('render')->andReturnUsing(function (Theme $theme, Site $site, Page $page, ?Language $language = null, ?SiteDomain $domain = null): Response {
-        if ($domain?->domain === 'broken-worker.test') {
+    RenderPlainMaintenancePageAction::mock()->shouldReceive('handle')->andReturnUsing(function (Site $site) use ($bad): string {
+        if ($site->is($bad->site)) {
             throw new RuntimeException('View failed token=worker-secret /private/path');
         }
 
-        return new Response('<h1>Maintenance</h1>');
+        return '<h1>Maintenance</h1>';
     });
-    app()->instance(ThemePreviewRendererInterface::class, $renderer);
     $run = PrepareMaintenanceCacheAction::run(auth()->user());
     new GenerateMaintenancePagesJob($run->id, $run->site_ids ?? [])->handle();
     expect($run->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED)
@@ -791,11 +772,11 @@ it('shows a real two-site worker failure and clears its safe display after a suc
         ->assertSee(__('capell-html-cache::admin.preparation_site_failed', ['site' => $bad->site->name]))
         ->assertDontSee(__('capell-html-cache::admin.preparation_site_failed', ['site' => $good->site->name]))
         ->assertDontSee('worker-secret')->assertDontSee('/private/path');
-    fakeMaintenanceThemeRenderer();
+    RenderPlainMaintenancePageAction::clearFake();
     $replacement = PrepareMaintenanceCacheAction::run(auth()->user());
     new GenerateMaintenancePagesJob($replacement->id, $replacement->site_ids ?? [])->handle();
-    $page->call('refreshStatus')->assertSee(MaintenanceCacheStatus::Ready->label())
-        ->assertDontSee(__('capell-html-cache::admin.preparation_failures'));
+    $page->call('refreshStatus')->assertSee(MaintenanceSiteStatus::Generated->label())
+        ->assertDontSee(__('capell-html-cache::admin.maintenance_failure_reason'));
     expect($run->refresh()->errors)->not->toBeEmpty()
         ->and($replacement->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_COMPLETED);
 });
@@ -815,7 +796,7 @@ it('keeps an unresolved site failure visible when another site is successfully p
     ]);
     Livewire::test(MaintenanceCachePage::class)
         ->assertSee(__('capell-html-cache::admin.preparation_site_failed', ['site' => $first->site->name]))
-        ->assertSee(MaintenanceCacheStatus::Attention->label());
+        ->assertSee(MaintenanceSiteStatus::Failed->label());
 });
 
 it('retains a disabled site failure without blocking readiness after enabled sites succeed', function (): void {
@@ -823,16 +804,14 @@ it('retains a disabled site failure without blocking readiness after enabled sit
     $failed = maintenanceCacheSiteDomain('disabled-failure.test');
     $enabled = maintenanceCacheSiteDomain('enabled-success.test');
     test()->actingAs(maintenanceCacheSiteManager([$failed->site, $enabled->site]));
-    $renderer = Mockery::mock(ThemePreviewRendererInterface::class);
-    $renderer->shouldReceive('render')->andThrow(new RuntimeException('View unavailable'));
-    app()->instance(ThemePreviewRendererInterface::class, $renderer);
+    RenderPlainMaintenancePageAction::shouldRun()->andThrow(new RuntimeException('View unavailable'));
 
     $run = PrepareSiteMaintenanceCacheAction::run(auth()->user(), (int) $failed->site_id);
     new GenerateMaintenancePagesJob($run->id, $run->site_ids ?? [])->handle();
     expect($run->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED);
     $failed->site->update(['status' => false]);
 
-    fakeMaintenanceThemeRenderer();
+    RenderPlainMaintenancePageAction::clearFake();
     $replacement = PrepareMaintenanceCacheAction::run(auth()->user());
     expect($replacement->site_ids)->toBe([(int) $enabled->site_id]);
     new GenerateMaintenancePagesJob($replacement->id, $replacement->site_ids ?? [])->handle();
@@ -849,4 +828,124 @@ it('retains a disabled site failure without blocking readiness after enabled sit
         ->and($overview->failures)->toHaveCount(1)
         ->and($overview->failures[0]->summary)->toBe(__('capell-html-cache::admin.preparation_site_failed', ['site' => $failed->site->name]))
         ->and($run->refresh()->errors)->not->toBeEmpty();
+});
+
+it('fails a run no queue worker picked up, says why, and lets the site regenerate', function (): void {
+    Queue::fake();
+    $domain = maintenanceCacheSiteDomain('no-worker.test');
+    test()->actingAs(maintenanceCacheSiteManager([$domain->site]));
+
+    $stalled = HtmlCacheGenerationRun::query()->create([
+        'status' => HtmlCacheGenerationRun::STATUS_PENDING,
+        'total_sites' => 1,
+        'site_ids' => [(int) $domain->site_id],
+        'completed_sites' => 0,
+        'failed_sites' => 0,
+    ]);
+    HtmlCacheGenerationRun::query()->whereKey($stalled->id)->update(['created_at' => now()->subSeconds(FailStalledMaintenanceGenerationRunsAction::PENDING_LIMIT_SECONDS + 1)]);
+
+    Livewire::test(MaintenanceCachePage::class)
+        ->assertSee(MaintenanceSiteStatus::Failed->label())
+        ->assertSee(__('capell-html-cache::admin.preparation_not_picked_up'))
+        ->assertSee(__('capell-html-cache::admin.preparation_queue_worker_recovery'))
+        ->assertDontSeeHtml('wire:poll.5s="refreshStatus"')
+        ->callAction('prepare')
+        ->assertNotified(__('capell-html-cache::admin.maintenance_cache_queued'));
+
+    expect($stalled->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED)
+        ->and(HtmlCacheGenerationRun::query()->where('status', HtmlCacheGenerationRun::STATUS_PENDING)->count())->toBe(1);
+    Queue::assertPushed(GenerateMaintenancePagesJob::class, 1);
+
+    // A worker that starts late must not run the abandoned run.
+    new GenerateMaintenancePagesJob($stalled->id, [(int) $domain->site_id])->handle();
+    expect($stalled->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED);
+});
+
+it('keeps a freshly queued run preparing and leaves static-site runs alone', function (): void {
+    $domain = maintenanceCacheSiteDomain('fresh-run.test');
+    $fresh = HtmlCacheGenerationRun::query()->create([
+        'status' => HtmlCacheGenerationRun::STATUS_PENDING, 'total_sites' => 1, 'site_ids' => [(int) $domain->site_id],
+        'completed_sites' => 0, 'failed_sites' => 0,
+    ]);
+    $static = HtmlCacheGenerationRun::query()->create([
+        'status' => HtmlCacheGenerationRun::STATUS_RUNNING, 'total_sites' => 1, 'completed_sites' => 0, 'failed_sites' => 0,
+        'started_at' => now()->subHour(),
+    ]);
+    HtmlCacheGenerationRun::query()->whereKey($static->id)->update(['updated_at' => now()->subHour()]);
+
+    expect(FailStalledMaintenanceGenerationRunsAction::run())->toBe(0)
+        ->and($fresh->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_PENDING)
+        ->and($static->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_RUNNING);
+});
+
+it('fails a run whose worker stopped mid-way', function (): void {
+    $domain = maintenanceCacheSiteDomain('stopped-worker.test');
+    $run = HtmlCacheGenerationRun::query()->create([
+        'status' => HtmlCacheGenerationRun::STATUS_RUNNING, 'total_sites' => 1, 'site_ids' => [(int) $domain->site_id],
+        'completed_sites' => 0, 'failed_sites' => 0, 'started_at' => now()->subHour(),
+    ]);
+    HtmlCacheGenerationRun::query()->whereKey($run->id)->update(['updated_at' => now()->subHour()]);
+
+    $overview = BuildMaintenanceCacheOverviewAction::run(collect([$domain->site->load('siteDomains')]));
+
+    expect($overview->sites[0]->status)->toBe(MaintenanceSiteStatus::Failed)
+        ->and($overview->sites[0]->failure?->summary)->toBe(__('capell-html-cache::admin.preparation_worker_stopped'));
+});
+
+it('explains the page, shows when the cache was generated and previews it', function (): void {
+    Queue::fake();
+    $domain = maintenanceCacheSiteDomain('preview.test');
+    test()->actingAs(maintenanceCacheSiteManager([$domain->site]));
+    $run = PrepareSiteMaintenanceCacheAction::run(auth()->user(), (int) $domain->site_id);
+    new GenerateMaintenancePagesJob($run->id, [(int) $domain->site_id])->handle();
+
+    Livewire::test(MaintenanceCachePage::class)
+        ->assertSee(__('capell-html-cache::admin.maintenance_cache_description'))
+        ->assertSee(MaintenanceSiteStatus::Generated->label())
+        ->assertSee('seconds ago')
+        ->assertSee('https://preview.test/')
+        ->mountAction(TestAction::make('preview_' . $domain->site_id)->schemaComponent('maintenance-site-' . $domain->site_id, schema: 'content'))
+        ->assertActionMounted(TestAction::make('preview_' . $domain->site_id)->schemaComponent('maintenance-site-' . $domain->site_id, schema: 'content'))
+        ->assertMountedActionModalSeeHtml(['<iframe sandbox="allow-same-origin"', '&lt;base href=&quot;https://preview.test/&quot;&gt;', '&lt;h1&gt;Maintenance&lt;/h1&gt;']);
+});
+
+it('keeps disable override available when a site with an active override fails to regenerate', function (): void {
+    $domain = maintenanceCacheSiteDomain('override-failed.test');
+    resolve(MaintenanceManifestStore::class)->replaceSiteDomains((int) $domain->site_id, [[
+        'scheme' => 'https', 'domain' => 'override-failed.test', 'path' => '/', 'file' => 'override-failed.html', 'generated_at' => now()->toIso8601String(),
+    ]]);
+    resolve(MaintenanceManifestStore::class)->setSiteActive((int) $domain->site_id, true);
+    HtmlCacheGenerationRun::query()->create([
+        'status' => HtmlCacheGenerationRun::STATUS_PENDING, 'total_sites' => 1, 'site_ids' => [(int) $domain->site_id],
+        'completed_sites' => 0, 'failed_sites' => 0,
+    ]);
+    HtmlCacheGenerationRun::query()->update(['created_at' => now()->subHour()]);
+    test()->actingAs(maintenanceCacheSiteManager([$domain->site]));
+
+    $overview = BuildMaintenanceCacheOverviewAction::run(collect([$domain->site->load('siteDomains')]));
+
+    expect($overview->sites[0]->status)->toBe(MaintenanceSiteStatus::Active)
+        ->and($overview->sites[0]->failure?->summary)->toBe(__('capell-html-cache::admin.preparation_not_picked_up'));
+    Livewire::test(MaintenanceCachePage::class)
+        ->assertActionVisible(TestAction::make('disable_site_' . $domain->site_id)->schemaComponent('maintenance-site-' . $domain->site_id, schema: 'content'));
+});
+
+it('does not complete or activate a run the stall sweeper failed while it was generating', function (): void {
+    $domain = maintenanceCacheSiteDomain('swept-mid-run.test');
+    $run = HtmlCacheGenerationRun::query()->create([
+        'status' => HtmlCacheGenerationRun::STATUS_PENDING, 'total_sites' => 1, 'site_ids' => [(int) $domain->site_id],
+        'completed_sites' => 0, 'failed_sites' => 0,
+    ]);
+    HtmlCacheGenerationRun::updated(static function (HtmlCacheGenerationRun $updated): void {
+        if ($updated->completed_sites > 0 && $updated->finished_at === null) {
+            HtmlCacheGenerationRun::query()->whereKey($updated->id)->update([
+                'status' => HtmlCacheGenerationRun::STATUS_FAILED, 'finished_at' => now(),
+            ]);
+        }
+    });
+
+    new GenerateMaintenancePagesJob($run->id, [(int) $domain->site_id], activateSiteId: (int) $domain->site_id)->handle();
+
+    expect($run->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED)
+        ->and(data_get(resolve(MaintenanceManifestStore::class)->read(), 'sites.' . $domain->site_id . '.active'))->not->toBeTrue();
 });

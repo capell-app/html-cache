@@ -55,7 +55,7 @@ it('renders the maintenance cache page with the frontend manifest store import',
 
     Livewire::test(MaintenanceCachePage::class)
         ->assertSuccessful()
-        ->assertSee(__('capell-html-cache::admin.manifest_path'));
+        ->assertSee(__('capell-html-cache::admin.maintenance_cache_description'));
 });
 
 it('does not create system pages while building site header actions', function (): void {

@@ -43,6 +43,8 @@ final class BuildMaintenanceCacheOverviewAction
      */
     public function handle(Collection $accessibleSites): MaintenanceCacheOverviewData
     {
+        FailStalledMaintenanceGenerationRunsAction::run();
+
         $manifest = $this->manifestStore->read();
         $globalManifestActive = ($manifest['global_active'] ?? false) === true;
         $artisanMaintenanceActive = app()->maintenanceMode()->active();
@@ -57,16 +59,16 @@ final class BuildMaintenanceCacheOverviewAction
 
         $enabledSites = $accessibleSites->filter(static fn (Site $site): bool => $site->isEnabled())->values();
 
+        $failureHistory = $activeRun === null ? $this->preparationFailures($accessibleSites) : ['failures' => [], 'blocksReadiness' => false, 'sites' => []];
+
         $siteRows = $accessibleSites
-            ->map(fn (Site $site): MaintenanceSiteStatusData => $this->buildSiteRow($site, $manifest, $activeRun, $globalManifestActive))
+            ->map(fn (Site $site): MaintenanceSiteStatusData => $this->buildSiteRow($site, $manifest, $activeRun, $globalManifestActive, $failureHistory['sites'][$site->id] ?? null))
             ->values()
             ->all();
 
         $readySites = $enabledSites->filter(
             fn (Site $site): bool => data_get($manifest, 'sites.' . $site->id . '.domains', []) !== [],
         )->count();
-
-        $failureHistory = $activeRun === null ? $this->preparationFailures($accessibleSites) : ['failures' => [], 'blocksReadiness' => false];
 
         $attentionReasons = $this->buildAttentionReasons(
             $enabledSites,
@@ -101,11 +103,12 @@ final class BuildMaintenanceCacheOverviewAction
 
     /**
      * @param  Collection<int, Site>  $accessibleSites
-     * @return array{failures: list<MaintenancePreparationFailureData>, blocksReadiness: bool}
+     * @return array{failures: list<MaintenancePreparationFailureData>, blocksReadiness: bool, sites: array<int, MaintenancePreparationFailureData>}
      */
     private function preparationFailures(Collection $accessibleSites): array
     {
         $failures = [];
+        $siteFailures = [];
         $blocksReadiness = false;
         $seenJobs = [];
         foreach ($accessibleSites as $site) {
@@ -123,22 +126,44 @@ final class BuildMaintenanceCacheOverviewAction
             $siteFailed = array_key_exists((string) $site->id, $errors) || array_key_exists('job', $errors) || $errors === [];
             $blocksReadiness = $blocksReadiness || ($site->isEnabled() && $siteFailed);
             if (array_key_exists((string) $site->id, $errors)) {
-                $failures[] = new MaintenancePreparationFailureData(
+                $failures[] = $siteFailures[$site->id] = new MaintenancePreparationFailureData(
                     summary: __('capell-html-cache::admin.preparation_site_failed', ['site' => $site->name]),
                     recovery: $this->failureRecovery($errors[(string) $site->id]),
                 );
             }
 
-            if ((array_key_exists('job', $errors) || $errors === []) && ! isset($seenJobs[$run->id])) {
-                $seenJobs[$run->id] = true;
-                $failures[] = new MaintenancePreparationFailureData(
-                    summary: $errors === [] ? __('capell-html-cache::admin.preparation_failure_unrecorded') : __('capell-html-cache::admin.preparation_worker_failed'),
-                    recovery: __('capell-html-cache::admin.preparation_worker_recovery'),
-                );
+            if (array_key_exists('job', $errors) || $errors === []) {
+                $jobFailure = $this->jobFailure($errors);
+                $siteFailures[$site->id] ??= $jobFailure;
+
+                if (! isset($seenJobs[$run->id])) {
+                    $seenJobs[$run->id] = true;
+                    $failures[] = $jobFailure;
+                }
             }
         }
 
-        return ['failures' => $failures, 'blocksReadiness' => $blocksReadiness];
+        return ['failures' => $failures, 'blocksReadiness' => $blocksReadiness, 'sites' => $siteFailures];
+    }
+
+    /** @param array<string, string|null> $errors */
+    private function jobFailure(array $errors): MaintenancePreparationFailureData
+    {
+        // Only the codes this package writes itself are shown; raw exception text never is.
+        return match ($errors['job'] ?? null) {
+            FailStalledMaintenanceGenerationRunsAction::ERROR_NOT_PICKED_UP => new MaintenancePreparationFailureData(
+                summary: __('capell-html-cache::admin.preparation_not_picked_up'),
+                recovery: __('capell-html-cache::admin.preparation_queue_worker_recovery'),
+            ),
+            FailStalledMaintenanceGenerationRunsAction::ERROR_WORKER_STOPPED => new MaintenancePreparationFailureData(
+                summary: __('capell-html-cache::admin.preparation_worker_stopped'),
+                recovery: __('capell-html-cache::admin.preparation_queue_worker_recovery'),
+            ),
+            default => new MaintenancePreparationFailureData(
+                summary: $errors === [] ? __('capell-html-cache::admin.preparation_failure_unrecorded') : __('capell-html-cache::admin.preparation_worker_failed'),
+                recovery: __('capell-html-cache::admin.preparation_worker_recovery'),
+            ),
+        };
     }
 
     private function failureRecovery(?string $error): string
@@ -229,6 +254,7 @@ final class BuildMaintenanceCacheOverviewAction
         array $manifest,
         ?HtmlCacheGenerationRun $activeRun,
         bool $globalManifestActive,
+        ?MaintenancePreparationFailureData $failure,
     ): MaintenanceSiteStatusData {
         $siteId = $site->id;
         $domainsRaw = data_get($manifest, 'sites.' . $siteId . '.domains', []);
@@ -238,7 +264,9 @@ final class BuildMaintenanceCacheOverviewAction
         $status = match (true) {
             $globalManifestActive => MaintenanceSiteStatus::CoveredByGlobal,
             $isPreparing => MaintenanceSiteStatus::Preparing,
+            // An active override keeps its Disable action even after a failed run.
             $siteOverrideActive => MaintenanceSiteStatus::Active,
+            $failure instanceof MaintenancePreparationFailureData => MaintenanceSiteStatus::Failed,
             $domainsRaw !== [] => MaintenanceSiteStatus::Generated,
             default => MaintenanceSiteStatus::Missing,
         };
@@ -267,6 +295,7 @@ final class BuildMaintenanceCacheOverviewAction
             status: $status,
             domains: array_values($domains->all()),
             lastGeneratedAt: is_string($lastGeneratedAt) ? $lastGeneratedAt : null,
+            failure: $failure,
         );
     }
 }

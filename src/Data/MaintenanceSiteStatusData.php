@@ -18,12 +18,13 @@ final class MaintenanceSiteStatusData extends Data
         public readonly MaintenanceSiteStatus $status,
         public readonly array $domains,
         public readonly ?string $lastGeneratedAt = null,
+        public readonly ?MaintenancePreparationFailureData $failure = null,
     ) {}
 
     public function action(): ?MaintenanceSiteAction
     {
         return match ($this->status) {
-            MaintenanceSiteStatus::Missing => MaintenanceSiteAction::Prepare,
+            MaintenanceSiteStatus::Missing, MaintenanceSiteStatus::Failed => MaintenanceSiteAction::Prepare,
             MaintenanceSiteStatus::Generated => MaintenanceSiteAction::EnableOverride,
             MaintenanceSiteStatus::Active => MaintenanceSiteAction::DisableOverride,
             MaintenanceSiteStatus::Preparing, MaintenanceSiteStatus::CoveredByGlobal => null,

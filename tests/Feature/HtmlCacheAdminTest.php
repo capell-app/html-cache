@@ -77,7 +77,7 @@ it('registers cached pages through the admin bridge', function (): void {
         ->pluck('class')->all())->toContain(CachedModelUrlResource::class);
 });
 
-it('groups cached pages and maintenance beneath site health', function (): void {
+it('keeps cached pages out of the sidebar and leaves maintenance beneath site health', function (): void {
     $user = User::factory()->create();
     $user->assignRole('super_admin');
 
@@ -85,14 +85,11 @@ it('groups cached pages and maintenance beneath site health', function (): void 
     expect(MaintenanceCachePage::getNavigationGroup())->toBe(SiteHealthPage::getNavigationGroup())
         ->and(MaintenanceCachePage::getNavigationSort())->toBe(10)
         ->and(MaintenanceCachePage::getNavigationParentItem())->toBe(SiteHealthPage::getNavigationLabel())
-        ->and(CachedModelUrlResource::getNavigationGroup())->toBe(SiteHealthPage::getNavigationGroup())
-        ->and(CachedModelUrlResource::getNavigationSort())->toBe(11)
-        ->and(CachedModelUrlResource::getNavigationParentItem())->toBe(SiteHealthPage::getNavigationLabel())
-        ->and(CachedModelUrlResource::getNavigationLabel())->toBe('Cached pages')
+        ->and(CachedModelUrlResource::shouldRegisterNavigation())->toBeFalse()
         ->and(CachedModelUrlResource::getPluralModelLabel())->toBe('Cached pages');
 });
 
-it('renders the cached pages resource for an authorised operator', function (): void {
+it('renders the cached pages resource for an authorised operator without a sidebar item', function (): void {
     $user = User::factory()->create();
     $user->assignRole('super_admin');
 
@@ -100,16 +97,17 @@ it('renders the cached pages resource for an authorised operator', function (): 
 
     get(CachedModelUrlResource::getUrl('index', panel: 'admin'))
         ->assertOk()
-        ->assertSee('Cached pages');
+        ->assertSee('Cached pages')
+        ->assertSee('Static HTML copies of your pages, served without rebuilding them.');
 
-    $health = collect(Filament::getNavigation())
+    $labels = collect(Filament::getNavigation())
         ->flatMap(fn (NavigationGroup $group): array => collect($group->getItems())->all())
-        ->first(fn (NavigationItem $item): bool => $item->getLabel() === SiteHealthPage::getNavigationLabel());
+        ->flatMap(fn (NavigationItem $item): array => [$item, ...collect($item->getChildItems())->all()])
+        ->map(fn (NavigationItem $item): string => is_string($label = $item->getLabel()) ? $label : $label->toHtml())
+        ->all();
 
-    expect($health)->toBeInstanceOf(NavigationItem::class);
-    assert($health instanceof NavigationItem);
-    expect(collect($health->getChildItems())->map(fn (NavigationItem $item): string => is_string($label = $item->getLabel()) ? $label : $label->toHtml())->all())
-        ->toContain('Cached pages', MaintenanceCachePage::getNavigationLabel());
+    expect($labels)->toContain(MaintenanceCachePage::getNavigationLabel())
+        ->not->toContain('Cached pages');
 });
 
 it('builds a cache map overview grouped by model and top resource impact', function (): void {

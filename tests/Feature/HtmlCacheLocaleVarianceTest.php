@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
+require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
+
 uses(HtmlCacheTestCase::class);
 
 beforeEach(function (): void {

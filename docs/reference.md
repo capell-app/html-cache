@@ -137,6 +137,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `PruneHtmlCacheMetadataAction`
 - `PurgeEdgeCacheAction`
 - `QueueEdgeCachePurgeAction`
+- `QueueEdgePurgeForClearedCachePathAction`
 - `QueueMaintenancePageGenerationAction`
 - `ReadHtmlCacheRequestMetricsAction`
 - `ReadMaintenancePagePreviewAction`
@@ -199,6 +200,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `GenerateMaintenancePagesJob`
 - `RefreshOriginStaleCachedUrlJob`
 - `RegisterCachedModelUrlsJob`
+- `WarmPageUrlBatchJob`
 
 ### Command signatures
 

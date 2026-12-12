@@ -60,7 +60,7 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 - Database changes: package migrations are declared.
 - Config: `config/capell-html-cache.php`.
 - Settings: no package settings declared.
-- Queues or schedules: scheduled commands `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`, `capell:html-cache:process-stale (package registered)`; queue jobs `ClearAuthorisedPageCacheJob`, `FlushHtmlCacheHitBatchJob`, `GenerateMaintenancePagesJob`, `RefreshOriginStaleCachedUrlJob`, `RegisterCachedModelUrlsJob`.
+- Queues or schedules: scheduled commands `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`, `capell:html-cache:process-stale (package registered)`; queue jobs `ClearAuthorisedPageCacheJob`, `FlushHtmlCacheHitBatchJob`, `GenerateMaintenancePagesJob`, `RefreshOriginStaleCachedUrlJob`, `RegisterCachedModelUrlsJob`, `WarmPageUrlBatchJob`.
 - Cache tags: `html-cache`.
 - Commands: `capell:html-cache:clear`, `capell:html-cache:diagnose`, `capell:html-cache:edge-purge:verify`, `capell:html-cache:process-stale`, `capell:html-cache:retire-private-routes`, `capell:static-site`.
 

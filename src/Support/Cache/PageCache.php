@@ -386,9 +386,18 @@ final class PageCache
     public function forget(string $slug): bool
     {
         return ForgetCachedUrlAction::run(
-            Request::create(request()->getSchemeAndHttpHost() . '/' . ltrim($slug, '/')),
+            $this->requestForSlug($slug),
             resolve(HtmlCacheStore::class)->usingPageFilesystem($this->files, $this->getCachePath()),
         );
+    }
+
+    /**
+     * The URL a slug names on the current host. On the command line Laravel builds the
+     * request from `app.url`, so a CLI clear addresses the application's own domain.
+     */
+    public function requestForSlug(string $slug): Request
+    {
+        return Request::create(request()->getSchemeAndHttpHost() . '/' . ltrim($slug, '/'));
     }
 
     public function clear(?string $path = null): bool

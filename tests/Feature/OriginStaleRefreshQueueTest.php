@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Capell\Core\Models\Page;
 use Capell\Core\Models\SiteDomain;
+use Capell\HtmlCache\Actions\MarkCachedUrlStaleAction;
 use Capell\HtmlCache\Actions\ProcessStaleHtmlCacheAction;
 use Capell\HtmlCache\Data\HtmlCacheEligibilityReportData;
 use Capell\HtmlCache\Data\HtmlCacheOriginDecisionData;
@@ -375,11 +376,39 @@ it('does not evict a cached 404 when a newer claim takes the row before the file
         DB::table('stale_cached_urls')->where('id', $row->getKey())->update(['claim_token' => 'newer-owner']);
     });
 
-    expect(fn () => $job->handle())->toThrow(RuntimeException::class, 'no longer current');
+    // The newer owner refreshes the row, so this job finishes without failing.
+    $job->handle();
 
     expect($reclaimed)->toBeTrue()
         ->and($row->refresh()->claim_token)->toBe('newer-owner')
         ->and($disk->get($cachePath))->toBe('Previous public HTML');
+});
+
+it('finishes a queued refresh without failing when its row is marked stale again while it renders', function (): void {
+    $row = queuedOriginStaleRow();
+    $renders = 0;
+    queuedOriginRoute('/stale', static function () use ($row, &$renders): Response {
+        if (++$renders === 1) {
+            // A site-wide output change lands while this page renders.
+            MarkCachedUrlStaleAction::run($row->url, 'frontend_output_changed');
+        }
+
+        return response('Refreshed public HTML', 200, ['Content-Type' => 'text/html']);
+    });
+    expect(queuedOriginCacheHit($row->url)->getContent())->toBe('Previous public HTML');
+    $job = queuedOriginRefreshJob();
+
+    $job->handle();
+
+    $row->refresh();
+
+    expect($renders)->toBe(1)
+        ->and($row->status)->toBe(StaleCachedUrl::STATUS_PENDING)
+        ->and($row->claim_token)->toBeNull()
+        ->and($row->attempts)->toBe(0)
+        ->and($row->failed_at)->toBeNull()
+        ->and($row->last_error)->toBeNull()
+        ->and(Storage::disk('page_cache')->get(queuedOriginCachePath($row)))->toBe('Previous public HTML');
 });
 
 it('keeps rejected origin writes retryable when terminal 404 resolution is unsafe', function (string $condition): void {
@@ -420,7 +449,12 @@ it('keeps rejected origin writes retryable when terminal 404 resolution is unsaf
     config()->set('capell-html-cache.write_enabled', $condition !== 'writes disabled');
     config()->set('capell-html-cache.enabled', $condition !== 'cache disabled');
 
-    expect(fn () => new RefreshOriginStaleCachedUrlJob($row->url)->handle())->toThrow(RuntimeException::class);
+    if ($condition === 'reclaimed claim') {
+        // The newer owner refreshes the row, so this job finishes without failing.
+        new RefreshOriginStaleCachedUrlJob($row->url)->handle();
+    } else {
+        expect(fn () => new RefreshOriginStaleCachedUrlJob($row->url)->handle())->toThrow(RuntimeException::class);
+    }
 
     expect($renders)->toBe($condition === 'publication rejected' ? 2 : 1)
         ->and($row->fresh())->not->toBeNull()
@@ -488,7 +522,7 @@ it('preserves stale claim recovery backoff and publication fencing in queued ref
     Queue::assertPushed(RefreshOriginStaleCachedUrlJob::class, 1);
     $job = queuedOriginRefreshJob();
 
-    if (in_array($state, ['reclaimed during render', 'invalidated during render'], true)) {
+    if ($state === 'invalidated during render') {
         expect(fn () => $job->handle())->toThrow(RuntimeException::class);
     } else {
         $job->handle();

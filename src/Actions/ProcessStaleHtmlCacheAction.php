@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Actions;
 
 use Capell\HtmlCache\Data\StaleHtmlCacheProcessResultData;
+use Capell\HtmlCache\Exceptions\StaleCachedUrlClaimSupersededException;
 use Capell\HtmlCache\Exceptions\StaleCachedUrlNotApplicableException;
 use Capell\HtmlCache\Models\StaleCachedUrl;
 use Capell\HtmlCache\Support\Cache\OriginRefreshLock;
@@ -183,6 +184,10 @@ final class ProcessStaleHtmlCacheAction
             ]);
 
             $completed ? $result->notApplicable++ : $result->deferred++;
+        } catch (StaleCachedUrlClaimSupersededException) {
+            // A newer stale mark took the row while it rendered: it is pending again and is
+            // refreshed under that mark, so leave it untouched and count no failure.
+            $result->deferred++;
         } catch (Throwable $throwable) {
             $result->failed++;
             $this->completeClaim($staleCachedUrl, [

@@ -17,6 +17,7 @@ use Capell\Admin\Contracts\Extenders\SiteHeaderActionExtender;
 use Capell\Admin\Enums\DashboardEnum;
 use Capell\Admin\Facades\CapellAdmin;
 use Capell\Core\Actions\Install\RegisterProviderCommandsInCurrentProcessAction;
+use Capell\Core\Contracts\RuntimeRefreshWarmer;
 use Capell\Core\Data\PublicModelWithdrawalData;
 use Capell\Core\Events\FrontendSurrogateKeysInvalidated;
 use Capell\Core\Events\SiteSpecPrivacyRepaired;
@@ -102,6 +103,7 @@ use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteExtensionRegistry;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteRequestObserver;
 use Capell\HtmlCache\Support\Telemetry\HtmlCacheHitBuffer;
+use Capell\HtmlCache\Support\Warm\WarmEveryPublicPage;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Eloquent\Model;
@@ -179,6 +181,8 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         $this->app->singleton(StaticSiteExtensionRegistry::class);
         $this->app->singleton(StaticSiteRequestObserver::class);
         $this->app->tag([StaticSiteRequestObserver::class], Resettable::TAG);
+        // Tagged after Core's homepage warmer, which the frontend provider registers first.
+        $this->app->tag([WarmEveryPublicPage::class], RuntimeRefreshWarmer::TAG);
         Event::listen(ResponseReceived::class, [StaticSiteRequestObserver::class, 'record']);
 
         if (class_exists(SiteSpecPrivacyRepaired::class)) {

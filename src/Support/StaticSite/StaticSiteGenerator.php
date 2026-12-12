@@ -29,6 +29,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 final class StaticSiteGenerator
 {
@@ -53,6 +54,38 @@ final class StaticSiteGenerator
         foreach ($this->site->siteDomains as $siteDomain) {
             $this->processSiteDomain($siteDomain, $start, $prepare, $checkpoint, $end, $progress);
         }
+    }
+
+    /**
+     * Renders the next batch of this domain's page URLs after $afterPageUrlId, in id order.
+     * A page that fails to render is logged and skipped, so one broken page never stops the warm.
+     *
+     * @return int|null the last page URL id visited, or null when the domain has no more URLs
+     */
+    public function warmPageUrlBatch(SiteDomain $siteDomain, int $afterPageUrlId, int $limit): ?int
+    {
+        $pageUrls = $this->generatablePageUrlsQuery($siteDomain)
+            ->where('id', '>', $afterPageUrlId)
+            ->orderBy('id')
+            ->limit(max(1, $limit))
+            ->get();
+
+        foreach ($pageUrls as $pageUrl) {
+            $pageUrl->setRelation('siteDomain', $siteDomain);
+
+            try {
+                $this->visitUrl($pageUrl->full_url, $pageUrl->pageable_type === (new Page)->getMorphClass() ? $pageUrl->pageable_id : null);
+            } catch (Throwable $throwable) {
+                Log::warning('HTML cache warm skipped a page that did not render.', [
+                    'page_url_id' => $pageUrl->id,
+                    'exception' => $throwable::class,
+                ]);
+            }
+        }
+
+        $last = $pageUrls->last();
+
+        return $last instanceof PageUrl && $pageUrls->count() >= max(1, $limit) ? $last->id : null;
     }
 
     private function processSiteDomain(
@@ -154,9 +187,10 @@ final class StaticSiteGenerator
         throw UrlVisitFailedException::forUrl($url, __('capell::message.visit_requires_http'));
     }
 
-    private function visitAllUrls(SiteDomain $siteDomain, ?Closure $checkpoint): void
+    /** @return Builder<PageUrl> */
+    private function generatablePageUrlsQuery(SiteDomain $siteDomain): Builder
     {
-        PageUrl::query()
+        return PageUrl::query()
             ->whereHas(
                 'pageable',
                 fn (BuilderContract $query): BuilderContract => $query
@@ -169,7 +203,12 @@ final class StaticSiteGenerator
             ->where('language_id', $siteDomain->language_id)
             // A redirect URL answers 3xx and owns no HTML, so it cannot be generated. Visiting it
             // stopped internal generation for any site with an automatic rename redirect.
-            ->where(fn (BuilderContract $query): BuilderContract => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect))
+            ->where(fn (BuilderContract $query): BuilderContract => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect));
+    }
+
+    private function visitAllUrls(SiteDomain $siteDomain, ?Closure $checkpoint): void
+    {
+        $this->generatablePageUrlsQuery($siteDomain)
             ->orderBy('id')
             ->lazy()
             ->each(function (PageUrl $pageUrl) use ($checkpoint, $siteDomain): void {

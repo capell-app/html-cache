@@ -7,6 +7,7 @@ namespace Capell\HtmlCache\Actions;
 use Capell\HtmlCache\Models\StaleCachedUrl;
 use Capell\HtmlCache\Support\Cache\OriginRefreshLock;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsJob;
@@ -52,13 +53,19 @@ final class ExpireOverdueStaleCachedUrlsAction
         // render. A deployment refresher holding the lock is replacing these copies
         // itself, so its batch is skipped; the lock's absolute deadline bounds how
         // long that can last, after which maximum-age enforcement resumes.
+        //
+        // Taking the gate refuses every refresh slot until the slots drain, so it is taken
+        // only when a row is overdue: this runs every few minutes and after every site-wide
+        // output change, and almost always finds nothing. The batch is read again under the lock.
         do {
+            if (! $this->overdue($cutoff)->exists()) {
+                break;
+            }
+
             $owner = 'expiry:' . Str::uuid();
             $cleared = $lock->exclusive($owner, 60, self::LOCK_WAIT_SECONDS, null, function () use ($cutoff, $lock, $owner, &$expired): ?int {
-                $batch = StaleCachedUrl::query()
+                $batch = $this->overdue($cutoff)
                     ->with('siteDomain')
-                    ->whereIn('status', [StaleCachedUrl::STATUS_PENDING, StaleCachedUrl::STATUS_FAILED, StaleCachedUrl::STATUS_EXHAUSTED])
-                    ->where('created_at', '<', $cutoff)
                     ->orderBy('id')
                     ->limit(self::BATCH_SIZE)
                     ->get();
@@ -117,6 +124,14 @@ final class ExpireOverdueStaleCachedUrlsAction
         } while ($batchCount === self::BATCH_SIZE);
 
         return $expired;
+    }
+
+    /** @return Builder<StaleCachedUrl> */
+    private function overdue(CarbonImmutable $cutoff): Builder
+    {
+        return StaleCachedUrl::query()
+            ->whereIn('status', [StaleCachedUrl::STATUS_PENDING, StaleCachedUrl::STATUS_FAILED, StaleCachedUrl::STATUS_EXHAUSTED])
+            ->where('created_at', '<', $cutoff);
     }
 
     /**

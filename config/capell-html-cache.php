@@ -296,6 +296,11 @@ return [
         'lock_file_days' => $integerEnv('CAPELL_HTML_CACHE_LOCK_FILE_RETENTION_DAYS', 7),
     ],
     'model_event_registration_mode' => Env::get('CAPELL_MODEL_EVENT_REGISTRATION_MODE', 'deferred'),
+    // After a deploy, queue every public page for rendering in batches (homepages are warmed first, in the deploy itself).
+    'deploy_warm' => [
+        'enabled' => (bool) Env::get('CAPELL_HTML_CACHE_DEPLOY_WARM', true),
+        'batch_size' => $integerEnv('CAPELL_HTML_CACHE_DEPLOY_WARM_BATCH_SIZE', 25),
+    ],
     'static_generation' => [
         'internal_requests' => Env::get('CAPELL_STATIC_HTML_INTERNAL_REQUESTS', true),
     ],

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\HtmlCache\Exceptions\StaleCachedUrlClaimSupersededException;
 use Capell\HtmlCache\Exceptions\StaleCachedUrlNotApplicableException;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Models\StaleCachedUrl;
@@ -57,6 +58,10 @@ final class RefreshOriginStaleCachedUrlAction
                 'failed_at' => null,
                 'last_error' => Str::limit($exception->getMessage(), 2000, ''),
             ]);
+        } catch (StaleCachedUrlClaimSupersededException) {
+            // A newer stale mark took the row while it rendered. It is pending again and the
+            // normal stale paths refresh it, so the queued job neither fails nor retries.
+            return false;
         } catch (Throwable $throwable) {
             $this->completeClaim($staleCachedUrl, [
                 'status' => $staleCachedUrl->attempts >= $this->configuredMaxAttempts()

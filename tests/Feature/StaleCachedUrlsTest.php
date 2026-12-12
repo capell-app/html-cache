@@ -29,6 +29,7 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
 use Capell\HtmlCache\Support\Cache\HtmlFrontendOutputCacheInvalidator;
+use Capell\HtmlCache\Support\Cache\OriginRefreshLock;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\RefreshWorkerHeartbeat;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
@@ -2138,6 +2139,75 @@ it('rebuilds a page whose refresh missed the maximum stale age', function (): vo
 
     expect(Storage::disk('page_cache')->get($cachePath))->toBe('pricing after the release')
         ->and(StaleCachedUrl::query()->sole()->status)->toBe(StaleCachedUrl::STATUS_PROCESSED);
+});
+
+it('defers a refresh whose row is marked stale again while it renders and refreshes it on the next run', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+    config()->set('capell-html-cache.invalidation.mode', 'instant');
+
+    $siteDomain = existingStaleCacheDomain();
+    bindHtmlCacheFrontendContext(Page::factory()->recycle($siteDomain->site)->withTranslations()->create());
+    $cachePath = quietPricingPage($siteDomain, 'pricing before the release');
+    $renders = 0;
+    staleCacheOriginRoute('/pricing', function () use (&$renders): mixed {
+        if (++$renders === 1) {
+            // Another critical CSS promotion lands while this page renders.
+            MarkAllCachedUrlsStaleAction::run('frontend_output_changed');
+        }
+
+        return response('pricing after the release', 200, ['Content-Type' => 'text/html']);
+    });
+    MarkAllCachedUrlsStaleAction::run('frontend_output_changed');
+
+    // One URL per run, so the row is seen exactly as the superseded render left it.
+    $result = ProcessStaleHtmlCacheAction::run(1);
+    $row = StaleCachedUrl::query()->sole();
+
+    expect($result->failed)->toBe(0)
+        ->and($result->deferred)->toBe(1)
+        ->and($result->successful())->toBeTrue()
+        ->and($row->status)->toBe(StaleCachedUrl::STATUS_PENDING)
+        ->and($row->attempts)->toBe(0)
+        ->and($row->failed_at)->toBeNull()
+        ->and($row->last_error)->toBeNull()
+        ->and(Storage::disk('page_cache')->get($cachePath))->toBe('pricing before the release');
+
+    $result = ProcessStaleHtmlCacheAction::run();
+
+    expect($result->succeeded)->toBe(1)
+        ->and(StaleCachedUrl::query()->sole()->status)->toBe(StaleCachedUrl::STATUS_PROCESSED)
+        ->and(Storage::disk('page_cache')->get($cachePath))->toBe('pricing after the release');
+});
+
+it('leaves refresh slots free when nothing has passed the maximum stale age', function (): void {
+    config()->set('capell-html-cache.invalidation.mode', 'instant');
+    config()->set('capell-html-cache.origin_stale_while_revalidate.max_stale_age_seconds', 900);
+    MarkCachedUrlStaleAction::run('https://example.test/pricing', 'frontend_output_changed');
+    $lock = resolve(OriginRefreshLock::class);
+    // A background refresh asks for a slot whenever the expiry reads the stale queue.
+    $admitted = [];
+    DB::listen(static function (QueryExecuted $query) use ($lock, &$admitted): void {
+        if (! str_starts_with(strtolower($query->sql), 'select') || ! str_contains($query->sql, 'stale_cached_urls')) {
+            return;
+        }
+
+        $owner = 'probe:' . count($admitted);
+        $admitted[] = $lock->tryAcquireSlot($owner, 60);
+        $lock->release($owner);
+    });
+
+    expect(ExpireOverdueStaleCachedUrlsAction::run())->toBe(0)
+        ->and($admitted)->not->toBeEmpty()
+        ->and($admitted)->each->toBeTrue();
+
+    $admitted = [];
+    $this->travel(901)->seconds();
+
+    // Once the row is overdue the expiry still takes the whole lock and clears it.
+    expect(ExpireOverdueStaleCachedUrlsAction::run())->toBe(1)
+        ->and($admitted)->toContain(false)
+        ->and(StaleCachedUrl::query()->sole()->reason)->toBe(ExpireOverdueStaleCachedUrlsAction::REGENERATE_REASON);
 });
 
 it('keeps a copy published after the clear when the rebuild misses the maximum stale age', function (): void {

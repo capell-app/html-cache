@@ -11,6 +11,7 @@ use Capell\HtmlCache\Data\EdgeCachePurgeData;
 use Capell\HtmlCache\Data\HtmlCacheEligibilityReportData;
 use Capell\HtmlCache\Data\HtmlCacheOriginDecisionData;
 use Capell\HtmlCache\Enums\HtmlCacheEligibilityReason;
+use Capell\HtmlCache\Exceptions\StaleCachedUrlClaimSupersededException;
 use Capell\HtmlCache\Exceptions\StaleCachedUrlNotApplicableException;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Models\CachedModelUrl;
@@ -111,6 +112,11 @@ final class RefreshCachedUrlAtomicallyAction
                     throw new StaleCachedUrlNotApplicableException($rejectionReason, $message);
                 }
 
+                if ($rejectionReason === HtmlCacheEligibilityReason::StaleClaimInvalid) {
+                    // The row was marked again after the post-render claim check; the newer mark refreshes it.
+                    throw new StaleCachedUrlClaimSupersededException($message);
+                }
+
                 throw new RuntimeException($message);
             }
 
@@ -203,7 +209,7 @@ final class RefreshCachedUrlAtomicallyAction
                 || $current->status !== StaleCachedUrl::STATUS_PROCESSING
                 || ! is_string($claimToken)
                 || $current->claim_token !== $claimToken) {
-                throw new RuntimeException(sprintf('Unable to retire the cached 404 for "%s"; stale row claim is no longer current.', $staleCachedUrl->url));
+                throw new StaleCachedUrlClaimSupersededException(sprintf('Unable to retire the cached 404 for "%s"; stale row claim is no longer current.', $staleCachedUrl->url));
             }
 
             return $delete();
@@ -385,7 +391,7 @@ final class RefreshCachedUrlAtomicallyAction
             ->exists();
 
         if (! $claimIsCurrent) {
-            throw new RuntimeException(sprintf('Unable to refresh stale HTML cache for "%s"; stale row claim is no longer current.', $staleCachedUrl->url));
+            throw new StaleCachedUrlClaimSupersededException(sprintf('Unable to refresh stale HTML cache for "%s"; stale row claim is no longer current.', $staleCachedUrl->url));
         }
     }
 

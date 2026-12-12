@@ -55,7 +55,7 @@ final class PageCacheStatsWidget extends StatsOverviewWidget
                 ->icon('heroicon-o-clock')
                 ->color($awaiting > 0 ? 'warning' : 'gray')
                 ->url($pagesUrl . '?' . http_build_query([
-                    'tableFilters' => [
+                    'filters' => [
                         'publish_status' => ['value' => 'published'],
                         'html_cached' => ['value' => '0'],
                     ],

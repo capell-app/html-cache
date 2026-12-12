@@ -38,7 +38,9 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\PrivateRoutes\PrivateApplicationRoute;
 use Capell\HtmlCache\Support\Cache\PublicResponseCachePolicy;
+use Capell\HtmlCache\Support\Cache\SignedInVisitor;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
+use Capell\HtmlCache\Support\Cache\UserSetDuringRequest;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
 use Closure;
 use Exception;
@@ -77,6 +79,13 @@ final class HtmlCacheMiddleware
     public const string PRIVATE_RESPONSE_ATTRIBUTE = 'capell.html_cache.private_response';
 
     public const string SHELL_VERIFICATION_ATTRIBUTE = 'capell.html_cache.shell_verification';
+
+    /**
+     * Whether the visitor was signed in when the request reached the cache. Captured before
+     * rendering, because the frontend's anonymous-render middleware clears the request's user
+     * resolver for cacheable pages, so a later $request->user() no longer shows the visitor.
+     */
+    public const string SIGNED_IN_ATTRIBUTE = 'capell.html_cache.signed_in';
 
     /** Shared-cache directives that CDNs honour ahead of Cache-Control. */
     private const array EDGE_CACHE_HEADERS = ['CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control', 'Surrogate-Control'];
@@ -152,6 +161,9 @@ final class HtmlCacheMiddleware
         $request->attributes->set(self::ORIGIN_DECISION_ATTRIBUTE, new HtmlCacheOriginDecisionData);
         $request->attributes->set(self::CACHE_WRITE_SUCCEEDED_ATTRIBUTE, false);
         $request->attributes->set(self::INCOMING_SESSION_COOKIE_ATTRIBUTE, $this->hasSessionCookie($request));
+        // Every session guard counts, not only the default one: a visitor signed in through a
+        // customer or panel guard is still a signed-in visitor (SignedInVisitor).
+        $request->attributes->set(self::SIGNED_IN_ATTRIBUTE, SignedInVisitor::detect($request));
 
         if (resolve(ConfiguredHtmlCacheBypassRules::class)->shouldBypass($request)) {
             $response = $next($request);
@@ -241,6 +253,12 @@ final class HtmlCacheMiddleware
 
                 return $this->cachedPageResponse($pageCache, $request, $cachedErrorPage, 404, PageCache::ERROR_EXTENSION);
             }
+        }
+
+        if ($this->isSignedInVisitor($request)) {
+            // A signed-in visitor reads the shared copy but never writes it: only an anonymous
+            // render may become the copy every visitor is served.
+            return $this->renderSignedInMissPrivately($request, $next);
         }
 
         if (! $forceCacheReadBypass && ! $request->isMethod('HEAD') && $this->shouldCoalesce($request)) {
@@ -544,8 +562,11 @@ final class HtmlCacheMiddleware
             return true;
         }
 
-        if (config('capell-html-cache.cache_skip_authenticated', true) === true
-            && ($this->sessionCookieRequiresPrivateResponse($request) || $request->user() !== null)) {
+        if ($this->isSignedInVisitor($request)) {
+            if ($this->signedInVisitorRequiresPrivateRender($request)) {
+                return true;
+            }
+        } elseif ($this->sessionCookieRequiresPrivateResponse($request)) {
             return true;
         }
 
@@ -554,6 +575,60 @@ final class HtmlCacheMiddleware
         }
 
         return $request->headers->has('Authorization');
+    }
+
+    private function isSignedInVisitor(Request $request): bool
+    {
+        return $request->attributes->get(self::SIGNED_IN_ATTRIBUTE) === true;
+    }
+
+    /**
+     * A signed-in visitor is served the shared copy: what differs per visitor comes from
+     * fragments rendered for this request, or is fetched after the page loads. The copy is
+     * skipped only where it cannot stand in for this visitor's page.
+     */
+    private function signedInVisitorRequiresPrivateRender(Request $request): bool
+    {
+        // Opt-out that restores a private render for every signed-in visitor.
+        if (config('capell-html-cache.cache_skip_authenticated', false) === true) {
+            return true;
+        }
+
+        // Paths the application declared hold per-session state.
+        $privatePaths = config('capell-html-cache.anonymous_session_cookie.private_paths', []);
+
+        if (is_array($privatePaths) && $privatePaths !== [] && $request->is(...$privatePaths)) {
+            return true;
+        }
+
+        // A message or old form input flashed by the previous request appears only in a fresh
+        // render, and serving the shared copy would let the session age it out unseen.
+        return $this->sessionHasFlashData($request);
+    }
+
+    private function sessionHasFlashData(Request $request): bool
+    {
+        if (! $request->hasSession()) {
+            return false;
+        }
+
+        $session = $request->session();
+
+        return $session->get('_flash.old', []) !== [] || $session->get('_flash.new', []) !== [];
+    }
+
+    private function renderSignedInMissPrivately(Request $request, Closure $next): Response
+    {
+        // No render lock, uncacheable marker or retirement: a signed-in render says nothing
+        // about the anonymous copy, and must not hold up or evict it.
+        $response = $next($request);
+        $request->attributes->set(
+            self::ELIGIBILITY_REPORT_ATTRIBUTE,
+            BuildHtmlCacheEligibilityReportAction::run($request, $response, inspectCacheState: false),
+        );
+        $response->headers->set('X-Frontend-Cache', 'BYPASS');
+
+        return $this->privateNoStore($response, $request);
     }
 
     private function shouldForceCacheReadBypass(Request $request): bool
@@ -763,7 +838,9 @@ final class HtmlCacheMiddleware
         $response->headers->set('Content-Type', 'text/html');
         $response->headers->set('X-Frontend-Cache', 'HIT');
 
-        if ($fragmented) {
+        // The shared bytes are safe for anyone, but a signed-in response also carries the
+        // visitor's refreshed session cookie, so no shared cache may store it.
+        if ($fragmented || $this->isSignedInVisitor($request)) {
             return $this->privateNoStore($response, $request);
         }
 
@@ -926,7 +1003,7 @@ final class HtmlCacheMiddleware
             return false;
         }
 
-        if ($request->user() !== null) {
+        if ($this->isSignedInVisitor($request) || SignedInVisitor::detect($request)) {
             return true;
         }
 
@@ -988,7 +1065,9 @@ final class HtmlCacheMiddleware
         // so a route's own public header must not let a signed-in render reach a shared cache.
         return $this->sessionCookieRequiresPrivateResponse($request)
             || $request->headers->has('Authorization')
-            || $request->user() !== null;
+            || $this->isSignedInVisitor($request)
+            || SignedInVisitor::detect($request)
+            || UserSetDuringRequest::detect($request);
     }
 
     /**

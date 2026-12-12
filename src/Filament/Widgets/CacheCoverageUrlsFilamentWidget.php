@@ -18,7 +18,7 @@ final class CacheCoverageUrlsFilamentWidget extends BaseWidget implements Capell
     use GatedByRoleAndSettings;
 
     /** @var list<string> */
-    protected static array $rolesConfigKeys = ['admin', 'super_admin'];
+    protected static array $rolesConfigKeys = ['administrator', 'super_admin'];
 
     protected static string $settingsKey = 'html_cache_coverage_urls';
 

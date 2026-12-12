@@ -52,7 +52,7 @@ it('counts cached and awaiting published pages and links to each list', function
     $widget = Livewire::test(PageCacheStatsWidget::class)
         ->assertSeeText(['Cached pages', 'Awaiting cache', 'Published, not cached yet'])
         ->assertSeeHtml('html-cache/cached-model-urls')
-        ->assertSeeHtml('tableFilters%5Bhtml_cached%5D%5Bvalue%5D=0');
+        ->assertSeeHtml('filters%5Bhtml_cached%5D%5Bvalue%5D=0');
 
     $instance = $widget->instance();
     assert($instance instanceof PageCacheStatsWidget);

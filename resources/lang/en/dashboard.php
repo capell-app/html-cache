@@ -42,6 +42,6 @@ return [
     'status_not_applicable' => 'Not applicable',
     'no_cache_coverage_urls' => 'No cache coverage URLs',
     'no_cache_coverage_urls_description' => 'Cached URLs and public page URL traffic will appear here after the cache has been warmed.',
-    'no_stale_queue' => 'No regeneration work',
+    'no_stale_queue' => 'No jobs waiting',
     'no_stale_queue_description' => 'There are no pending, processing, failed, or exhausted cache regeneration jobs.',
 ];

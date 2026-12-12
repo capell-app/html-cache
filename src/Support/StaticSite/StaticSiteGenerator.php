@@ -32,6 +32,9 @@ use RuntimeException;
 
 final class StaticSiteGenerator
 {
+    /** Pages between progress lines. A full Demo generation is silent for about 11 minutes without them. */
+    public const int ProgressEvery = 50;
+
     public function __construct(
         public Site $site,
         private readonly bool $refresh = false,
@@ -42,12 +45,13 @@ final class StaticSiteGenerator
         ?Closure $prepare = null,
         ?Closure $checkpoint = null,
         ?Closure $end = null,
+        ?Closure $progress = null,
     ): void {
         $this->site->loadMissing('siteDomains');
         throw_if($this->site->siteDomains->isEmpty(), RuntimeException::class, 'No site domains found for static HTML generation.');
 
         foreach ($this->site->siteDomains as $siteDomain) {
-            $this->processSiteDomain($siteDomain, $start, $prepare, $checkpoint, $end);
+            $this->processSiteDomain($siteDomain, $start, $prepare, $checkpoint, $end, $progress);
         }
     }
 
@@ -57,6 +61,7 @@ final class StaticSiteGenerator
         ?Closure $prepare,
         ?Closure $checkpoint,
         ?Closure $end,
+        ?Closure $progress,
     ): void {
         $start?->__invoke($this->site, $siteDomain);
 
@@ -64,8 +69,37 @@ final class StaticSiteGenerator
         $totalUrls += $this->processExtensionHandlers($siteDomain, $checkpoint);
 
         $prepare?->__invoke($totalUrls, $siteDomain);
-        $this->visitAllUrls($siteDomain, $checkpoint);
+        $this->visitAllUrls($siteDomain, $this->withProgress($checkpoint, $progress, $totalUrls, $siteDomain));
         $end?->__invoke($this->site, $siteDomain);
+    }
+
+    /**
+     * Wraps the checkpoint so one line (count, total, elapsed) goes to $progress every ProgressEvery pages.
+     * Extension URLs are counted in the total but visited before this wrapper, so the count starts at zero here.
+     */
+    private function withProgress(?Closure $checkpoint, ?Closure $progress, int $total, SiteDomain $siteDomain): ?Closure
+    {
+        if (! $progress instanceof Closure) {
+            return $checkpoint;
+        }
+
+        $visited = 0;
+        $startedAt = hrtime(true);
+
+        return function (string $url) use ($checkpoint, $progress, $total, $siteDomain, &$visited, $startedAt): void {
+            $checkpoint?->__invoke($url);
+            $visited++;
+
+            if ($visited % self::ProgressEvery === 0) {
+                $progress(sprintf(
+                    '%s: %d of %d pages, %ds elapsed',
+                    $siteDomain->domain,
+                    $visited,
+                    $total,
+                    (int) ((hrtime(true) - $startedAt) / 1_000_000_000),
+                ));
+            }
+        };
     }
 
     private function loadUrlCount(SiteDomain $siteDomain): int

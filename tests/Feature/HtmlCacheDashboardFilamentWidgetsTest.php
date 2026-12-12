@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Capell\Admin\Contracts\DashboardSettingsContributor;
 use Capell\Admin\Enums\DashboardEnum;
+use Capell\Admin\Enums\DashboardWidgetSectionEnum;
 use Capell\Admin\Facades\CapellAdmin;
 use Capell\Core\Models\Language;
 use Capell\Core\Models\Page;
@@ -84,7 +85,9 @@ it('exposes HTML Cache dashboard settings keys with translated labels', function
     foreach ($entries as $entry) {
         expect($entry['label'])->toBeString()->not->toBe('')
             ->and(str_contains($entry['label'], 'capell-html-cache::'))->toBeFalse()
-            ->and($entry['group'])->toBeString()->not->toBe('');
+            ->and($entry['group'])->toBeString()->not->toBe('')
+            // Dashboard settings list cache widgets under Health, not Content.
+            ->and($entry['section'] ?? null)->toBe(DashboardWidgetSectionEnum::Health);
     }
 });
 
@@ -236,4 +239,12 @@ it('builds stale queue rows with translated states from scoped rows', function (
     expect($rows)->toHaveCount(1)
         ->and($firstRow['status'])->toBe(__('capell-html-cache::dashboard.status_failed'))
         ->and($firstRow['url'])->toBe('https://example.com/failing');
+});
+
+it('says no jobs are waiting when the regeneration queue is empty', function (): void {
+    $this->actingAsAdmin();
+
+    Livewire::test(HtmlCacheStaleQueueFilamentWidget::class)
+        ->assertSuccessful()
+        ->assertSeeText('No jobs waiting');
 });

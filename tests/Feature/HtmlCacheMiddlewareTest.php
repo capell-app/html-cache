@@ -576,7 +576,7 @@ it('batches html cache hit telemetry off the request path', function (): void {
         ->and($cachedModelUrl->last_hit_at)->not->toBeNull();
 });
 
-it('bypasses cached html for requests with a session cookie by default', function (): void {
+it('bypasses cached html for an anonymous session cookie outside the proved state-free paths by default', function (): void {
     Storage::fake('page_cache');
     config()->set('session.cookie', 'capell_session');
 
@@ -590,7 +590,6 @@ it('bypasses cached html for requests with a session cookie by default', functio
     resolve(PageCache::class)->cache($this->beginCacheRender($request), response('cached html', 200, ['Content-Type' => 'text/html']));
 
     $request->cookies->set('capell_session', 'session-value');
-    $request->setUserResolver(fn (): User => User::factory()->create());
 
     $response = resolve(HtmlCacheMiddleware::class)->handle(
         $request,
@@ -636,7 +635,7 @@ it('sends a client that explicitly accepts markdown to the application instead o
         ->and($browser->headers->get('X-Frontend-Cache'))->toBe('HIT');
 });
 
-it('can serve cached html for requests with a session cookie when configured', function (): void {
+it('serves cached html privately to a signed-in visitor with a session cookie', function (): void {
     Storage::fake('page_cache');
     config()->set('session.cookie', 'capell_session');
     config()->set('capell-html-cache.cache_skip_authenticated', false);
@@ -660,10 +659,12 @@ it('can serve cached html for requests with a session cookie when configured', f
 
     capell_expect($response->getContent())->toBe('cached html')
         ->and($response->headers->get('X-Frontend-Cache'))->toBe('HIT')
-        ->and((string) $response->headers->get('Cache-Control'))->toContain('public');
+        ->and((string) $response->headers->get('Cache-Control'))->toContain('private')
+        ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and((string) $response->headers->get('Cache-Control'))->not->toContain('public');
 });
 
-it('serves a proved state-free shell to an anonymous session cookie while authenticated users still bypass', function (): void {
+it('serves a proved state-free shell publicly to an anonymous session cookie and privately to a signed-in visitor', function (): void {
     Storage::fake('page_cache');
     config()->set('session.cookie', 'capell_session');
     config()->set('capell-html-cache.anonymous_session_cookie.shared_paths', ['start/build']);
@@ -698,8 +699,10 @@ it('serves a proved state-free shell to an anonymous session cookie while authen
         fn (): Response => response('private origin', 200, ['Content-Type' => 'text/html']),
     );
 
-    capell_expect($authenticatedResponse->getContent())->toBe('private origin')
-        ->and((string) $authenticatedResponse->headers->get('Cache-Control'))->toContain('no-store');
+    capell_expect($authenticatedResponse->getContent())->toBe('static shell')
+        ->and($authenticatedResponse->headers->get('X-Frontend-Cache'))->toBe('HIT')
+        ->and((string) $authenticatedResponse->headers->get('Cache-Control'))->toContain('no-store')
+        ->and((string) $authenticatedResponse->headers->get('Cache-Control'))->not->toContain('public');
 });
 
 it('keeps explicit private state endpoints private when a shared shell wildcard also matches', function (): void {
@@ -947,7 +950,7 @@ it('can disable active access gate area caching for immediate gate status reads'
     expect($resolver->hasActiveArea())->toBeFalse();
 });
 
-it('bypasses cached html for authenticated requests without a session cookie by default', function (): void {
+it('serves cached html privately to a signed-in visitor without a session cookie', function (): void {
     Storage::fake('page_cache');
 
     $siteDomain = SiteDomain::factory()->create([
@@ -966,9 +969,10 @@ it('bypasses cached html for authenticated requests without a session cookie by 
         fn (): Response => response('fresh html', 200, ['Content-Type' => 'text/html']),
     );
 
-    capell_expect($response->getContent())->toBe('fresh html')
-        ->and($response->headers->get('X-Frontend-Cache'))->toBeNull()
-        ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store');
+    capell_expect($response->getContent())->toBe('cached html')
+        ->and($response->headers->get('X-Frontend-Cache'))->toBe('HIT')
+        ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and((string) $response->headers->get('Cache-Control'))->not->toContain('public');
 });
 
 it('keeps an authenticated render private when the route itself marks the response public', function (): void {

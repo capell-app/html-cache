@@ -20,7 +20,9 @@ use Capell\HtmlCache\Support\Cache\ConfiguredHtmlCacheBypassRules;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\PublicResponseCachePolicy;
+use Capell\HtmlCache\Support\Cache\SignedInVisitor;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
+use Capell\HtmlCache\Support\Cache\UserSetDuringRequest;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -104,8 +106,7 @@ final class BuildHtmlCacheEligibilityReportAction
             $reasons[] = HtmlCacheEligibilityReason::ConfiguredBypassRule;
         }
 
-        if (($forCacheWrite || config('capell-html-cache.cache_skip_authenticated', true) === true)
-            && ($this->hasSessionCookie($request) || $request->user() !== null)) {
+        if ($this->isVisitorSpecificRequest($request, $forCacheWrite)) {
             $reasons[] = HtmlCacheEligibilityReason::AuthenticatedOrSessionRequest;
         }
 
@@ -384,6 +385,28 @@ final class BuildHtmlCacheEligibilityReportAction
         } catch (Throwable) {
             return false;
         }
+    }
+
+    /**
+     * A write needs an anonymous request without a session. A signed-in visitor may still read the
+     * shared copy unless the operator keeps them private. The signed-in marker survives the
+     * frontend clearing the request's user resolver for its anonymous render.
+     */
+    private function isVisitorSpecificRequest(Request $request, bool $forCacheWrite): bool
+    {
+        $signedIn = $request->attributes->get(HtmlCacheMiddleware::SIGNED_IN_ATTRIBUTE) === true
+            || SignedInVisitor::detect($request);
+
+        if ($forCacheWrite) {
+            // A user signed in by the render itself leaves nothing on the request beforehand.
+            return $signedIn || $this->hasSessionCookie($request) || UserSetDuringRequest::detect($request);
+        }
+
+        if ($signedIn) {
+            return config('capell-html-cache.cache_skip_authenticated', false) === true;
+        }
+
+        return $this->hasSessionCookie($request);
     }
 
     private function hasSessionCookie(Request $request): bool

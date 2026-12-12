@@ -318,7 +318,7 @@ it('combines current eligibility and recorded refresh failure without using the 
     $row = uncachedPageRow(BuildUncachedPagesAction::run(), $url);
 
     expect($row->reasons)->toContain('configured_bypass_rule', 'cache_write_disabled')
-        ->not->toContain('authenticated_or_session_request', 'package_cache_blocking', 'package_sensitive_output')
+        ->not->toContain('authenticated_or_session_request')->not->toContain('package_cache_blocking')->not->toContain('package_sensitive_output')
         ->and($row->cacheIssues)->toContain('cache_path_mismatch')
         ->and($row->lastError)->toBe('Not cacheable: response_private')
         ->and($row->refreshStatus)->toBe(StaleCachedUrl::STATUS_FAILED)
@@ -366,7 +366,7 @@ it('expands enabled locale domains and ports and ignores inactive URLs and sites
     $urls = collect(BuildUncachedPagesAction::run()->pages)->map(fn (UncachedPageData $row): string => $row->url);
 
     expect($urls)->toContain('https://mounted.test:8443/en/hello', 'https://alias.test/hello', 'https://mounted.test:8443/fr/bonjour')
-        ->not->toContain('https://mounted.test:8443/en/disabled', 'https://mounted.test:8443/en/bonjour')
+        ->not->toContain('https://mounted.test:8443/en/disabled')->not->toContain('https://mounted.test:8443/en/bonjour')
         ->and($urls->filter(fn (string $url): bool => str_contains($url, 'inactive.test')))->toBeEmpty();
 
     $other->update(['status' => false]);
@@ -396,7 +396,7 @@ it('excludes CMS URLs whose blueprints are disabled or not publicly accessible',
 
     $ids = collect(BuildUncachedPagesAction::run()->pages)->pluck('pageUrlId');
 
-    expect($ids)->toContain($visible->id)->not->toContain($private->id, $disabled->id);
+    expect($ids)->toContain($visible->id)->not->toContain($private->id)->not->toContain($disabled->id);
 });
 
 it('uses the Core public URL normalisation for wildcard CMS paths', function (): void {

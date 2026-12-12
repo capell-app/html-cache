@@ -274,9 +274,9 @@ it('refuses a cached-row clear for a row without a site to a site-scoped user', 
     }, $clearer);
 });
 
-it('grants view and clear to the built-in editor and admin roles without creating roles', function (): void {
+it('grants view and clear to the built-in editor and administrator roles without creating roles', function (): void {
     $editor = Role::findOrCreate('editor', 'web');
-    $admin = Role::findOrCreate('admin', 'web');
+    $admin = Role::findOrCreate('administrator', 'web');
 
     GrantHtmlCacheDefaultRolePermissionsAction::run('web');
 
@@ -287,15 +287,15 @@ it('grants view and clear to the built-in editor and admin roles without creatin
             ->and($role->hasPermissionTo(HtmlCachePermission::ManageMaintenance->value))->toBeFalse();
     }
 
-    Role::query()->whereIn('name', ['editor', 'admin'])->delete();
+    Role::query()->whereIn('name', ['editor', 'administrator'])->delete();
 
     GrantHtmlCacheDefaultRolePermissionsAction::run('web');
 
-    expect(Role::query()->whereIn('name', ['editor', 'admin'])->exists())->toBeFalse();
+    expect(Role::query()->whereIn('name', ['editor', 'administrator'])->exists())->toBeFalse();
 });
 
 it('grants the default roles from the upgrade migration on existing installs', function (): void {
-    $admin = Role::findOrCreate('admin', 'web');
+    $admin = Role::findOrCreate('administrator', 'web');
     $migration = require dirname(__DIR__, 2) . '/database/migrations/2026_11_12_000001_grant_html_cache_permissions_to_default_roles.php';
 
     $migration->up();
@@ -380,10 +380,10 @@ it('hides the cached-pages clear action for a row with no domain from a site-sco
         ->assertTableActionHidden('clear', record: (string) $legacy->id);
 });
 
-it('grants only the configured built-in roles, not custom roles named admin or editor', function (): void {
-    config()->set('capell.roles.admin', 'site_manager');
+it('grants only the configured built-in roles, not custom roles named administrator or editor', function (): void {
+    config()->set('capell.roles.administrator', 'site_manager');
     config()->set('capell.roles.editor', 'content_writer');
-    foreach (['site_manager', 'content_writer', 'admin', 'editor'] as $name) {
+    foreach (['site_manager', 'content_writer', 'administrator', 'editor'] as $name) {
         Role::findOrCreate($name, 'web');
     }
 
@@ -394,12 +394,12 @@ it('grants only the configured built-in roles, not custom roles named admin or e
 
     expect($fresh('site_manager')->hasPermissionTo($clear))->toBeTrue()
         ->and($fresh('content_writer')->hasPermissionTo($clear))->toBeTrue()
-        ->and($fresh('admin')->hasPermissionTo($clear))->toBeFalse()
+        ->and($fresh('administrator')->hasPermissionTo($clear))->toBeFalse()
         ->and($fresh('editor')->hasPermissionTo($clear))->toBeFalse();
 });
 
 it('is harmless to run the upgrade migration twice', function (): void {
-    $admin = Role::findOrCreate('admin', 'web');
+    $admin = Role::findOrCreate('administrator', 'web');
     $migration = require dirname(__DIR__, 2) . '/database/migrations/2026_11_12_000001_grant_html_cache_permissions_to_default_roles.php';
 
     $migration->up();

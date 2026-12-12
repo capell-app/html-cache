@@ -236,12 +236,20 @@ return [
         // outside the page-cache tree so clearing pages never unlinks its inode.
         'publication_lock_path' => Env::get('CAPELL_HTML_CACHE_PUBLICATION_LOCK_PATH'),
     ],
-    'cache_skip_authenticated' => true,
+    /*
+    | Signed-in visitors are served the shared copy of a public page: whatever
+    | differs per visitor must come from render hook fragments, which render
+    | for each request, or be fetched after the page loads. A signed-in miss
+    | renders privately and is never written, and a signed-in hit is sent
+    | private and no-store. Set true to render every signed-in request
+    | privately instead.
+    */
+    'cache_skip_authenticated' => Env::get('CAPELL_HTML_CACHE_SKIP_AUTHENTICATED', false),
     'anonymous_session_cookie' => [
         /*
         | Anonymous session cookies may use shared cache reads only on shells
-        | that the consuming application has proved state-free. Authenticated
-        | users always retain the normal private bypass.
+        | that the consuming application has proved state-free. private_paths
+        | also keep signed-in visitors on a private render.
         */
         'shared_paths' => [],
         'private_paths' => [],

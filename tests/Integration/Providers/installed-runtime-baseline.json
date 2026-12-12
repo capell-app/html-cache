@@ -5,9 +5,9 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "374127cf44e5a60e50f1fc1f17e4ed7b940fa8f9",
+                "commit": "c76b03af0039055f7c7ffeb3b6fe9a84eb496610",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "942bd7e029738b586ad532c016c42e27bd856c5baba1452443a10bf4c96e1671",
+                    "Providers/HtmlCacheServiceProvider.php": "8d58beaa4479de619f2e4188fa51b8831e12d4b15664a82a5e7b08b62633152e",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": null
@@ -353,7 +353,7 @@
                         "bypass.ignored_query_parameter_except_paths": "<path>",
                         "bypass.ignored_query_parameters": [],
                         "bypass.paths": "<path>",
-                        "cache_skip_authenticated": true,
+                        "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
                         "cache_vary_headers": [],
                         "deployment.publication_lock_path": "<path>",
@@ -685,6 +685,11 @@
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
                             "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=038a8d7603d5d44554e693cb500cbede",
+                            []
+                        ],
+                        [
+                            "<package>/src/Support/Cache/UserSetDuringRequest.php",
+                            "static Capell\\HtmlCache\\Support\\Cache\\UserSetDuringRequest::record():void source=3dcd686b99b3929803055573817ee497",
                             []
                         ]
                     ],
@@ -1509,7 +1514,7 @@
                         "bypass.ignored_query_parameter_except_paths": "<path>",
                         "bypass.ignored_query_parameters": [],
                         "bypass.paths": "<path>",
-                        "cache_skip_authenticated": true,
+                        "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
                         "cache_vary_headers": [],
                         "deployment.publication_lock_path": "<path>",
@@ -2072,9 +2077,9 @@
         "cache-enabled": {
             "source": {
                 "ref": "HEAD",
-                "commit": "374127cf44e5a60e50f1fc1f17e4ed7b940fa8f9",
+                "commit": "c76b03af0039055f7c7ffeb3b6fe9a84eb496610",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "942bd7e029738b586ad532c016c42e27bd856c5baba1452443a10bf4c96e1671",
+                    "Providers/HtmlCacheServiceProvider.php": "8d58beaa4479de619f2e4188fa51b8831e12d4b15664a82a5e7b08b62633152e",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": "packages/html-cache/tests/Integration/Providers/Fixtures/cache-enabled.php"
@@ -2420,7 +2425,7 @@
                         "bypass.ignored_query_parameter_except_paths": "<path>",
                         "bypass.ignored_query_parameters": [],
                         "bypass.paths": "<path>",
-                        "cache_skip_authenticated": true,
+                        "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
                         "cache_vary_headers": [],
                         "deployment.publication_lock_path": "<path>",
@@ -2748,6 +2753,11 @@
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
                             "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=038a8d7603d5d44554e693cb500cbede",
+                            []
+                        ],
+                        [
+                            "<package>/src/Support/Cache/UserSetDuringRequest.php",
+                            "static Capell\\HtmlCache\\Support\\Cache\\UserSetDuringRequest::record():void source=3dcd686b99b3929803055573817ee497",
                             []
                         ]
                     ],
@@ -3572,7 +3582,7 @@
                         "bypass.ignored_query_parameter_except_paths": "<path>",
                         "bypass.ignored_query_parameters": [],
                         "bypass.paths": "<path>",
-                        "cache_skip_authenticated": true,
+                        "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
                         "cache_vary_headers": [],
                         "deployment.publication_lock_path": "<path>",

@@ -7,6 +7,7 @@ namespace Capell\HtmlCache\Filament\Widgets;
 use Capell\Admin\Contracts\CapellFilamentWidgetContract;
 use Capell\Admin\Filament\Concerns\GatedByRoleAndSettings;
 use Capell\HtmlCache\Actions\Dashboard\BuildHtmlCacheStaleQueueRowsAction;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget as BaseWidget;
@@ -18,7 +19,7 @@ final class HtmlCacheStaleQueueFilamentWidget extends BaseWidget implements Cape
     use GatedByRoleAndSettings;
 
     /** @var list<string> */
-    protected static array $rolesConfigKeys = ['admin', 'super_admin'];
+    protected static array $rolesConfigKeys = ['administrator', 'super_admin'];
 
     protected static string $settingsKey = 'html_cache_stale_queue';
 
@@ -36,6 +37,7 @@ final class HtmlCacheStaleQueueFilamentWidget extends BaseWidget implements Cape
             ->paginated(false)
             ->searchable(false)
             ->heading(__('capell-html-cache::dashboard.stale_queue'))
+            ->emptyStateIcon(Heroicon::OutlinedCheckCircle)
             ->emptyStateHeading(__('capell-html-cache::dashboard.no_stale_queue'))
             ->emptyStateDescription(__('capell-html-cache::dashboard.no_stale_queue_description'))
             ->columns([

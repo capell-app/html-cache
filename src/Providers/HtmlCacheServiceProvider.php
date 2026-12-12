@@ -92,6 +92,7 @@ use Capell\HtmlCache\Support\Cache\Purgers\CloudflareCachePurger;
 use Capell\HtmlCache\Support\Cache\Purgers\HttpSurrogateKeyCachePurger;
 use Capell\HtmlCache\Support\Cache\Purgers\NullCachePurger;
 use Capell\HtmlCache\Support\Cache\RefreshWorkerHeartbeat;
+use Capell\HtmlCache\Support\Cache\UserSetDuringRequest;
 use Capell\HtmlCache\Support\Error\HtmlCacheStaticErrorPageStore;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
 use Capell\HtmlCache\Support\HtmlCacheAuthorizationMemo;
@@ -625,6 +626,9 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         Event::listen(Authenticated::class, function (): void {
             $this->syncPermissions();
         });
+
+        // A user signed in during the request keeps that render out of the shared copy.
+        Event::listen(Authenticated::class, UserSetDuringRequest::record(...));
 
         return $this;
     }

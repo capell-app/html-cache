@@ -26,11 +26,11 @@ final class GrantHtmlCacheDefaultRolePermissionsAction
 
     /**
      * Keys in `capell.roles`, so renamed built-in roles are honoured and an
-     * unrelated custom role that happens to be called `admin` is not.
+     * unrelated custom role that happens to be called `administrator` is not.
      *
      * @var list<string>
      */
-    public const array DEFAULT_ROLE_KEYS = ['editor', 'admin'];
+    public const array DEFAULT_ROLE_KEYS = ['editor', 'administrator'];
 
     public function handle(?string $guardName = null): void
     {

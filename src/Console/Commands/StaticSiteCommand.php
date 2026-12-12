@@ -58,6 +58,21 @@ final class StaticSiteCommand extends Command
                         $this->progressBar?->finish();
                         $this->newLine();
                     },
+                    // Keeps a deploy log moving. The bar redraws without a trailing newline, so a line printed
+                    // straight after it would be glued onto the redraw: on a terminal clear the bar and draw it
+                    // again around the line, otherwise start the line on a fresh one.
+                    progress: function (string $line): void {
+                        if ($this->output->isDecorated() && $this->progressBar instanceof ProgressBar) {
+                            $this->progressBar->clear();
+                            $this->line($line);
+                            $this->progressBar->display();
+
+                            return;
+                        }
+
+                        $this->newLine();
+                        $this->line($line);
+                    },
                 );
             });
         } finally {

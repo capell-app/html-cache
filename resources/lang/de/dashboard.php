@@ -42,6 +42,6 @@ return [
     'status_not_applicable' => 'Nicht zutreffend',
     'no_cache_coverage_urls' => 'Keine URLs der Cache-Abdeckung',
     'no_cache_coverage_urls_description' => 'Zwischengespeicherte URLs und der Traffic auf öffentlichen Seiten-URLs erscheinen hier, sobald der Cache aufgewärmt wurde.',
-    'no_stale_queue' => 'Keine Neugenerierung ausstehend',
+    'no_stale_queue' => 'Keine wartenden Jobs',
     'no_stale_queue_description' => 'Es gibt keine ausstehenden, laufenden, fehlgeschlagenen oder ausgeschöpften Jobs zur Neugenerierung des Caches.',
 ];

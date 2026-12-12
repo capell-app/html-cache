@@ -595,7 +595,7 @@ it('records the exact rejected check when response headers look publicly cacheab
     expect(Storage::disk('page_cache')->get($cachePath))->toBe('old cached page')
         ->and($staleCachedUrl->refresh()->status)->toBe(StaleCachedUrl::STATUS_FAILED)
         ->and($staleCachedUrl->last_error)->toContain('not cacheable', 'Reason: ' . $expectedReason, 'Vary: [].', 'Cookies: 0.')
-        ->not->toContain('private visitor status', 'private-token');
+        ->not->toContain('private visitor status')->not->toContain('private-token');
 })->with([
     'writes disabled' => ['writes_disabled', 'cache_write_disabled'],
     'cache disabled' => ['disabled', 'cache_disabled'],

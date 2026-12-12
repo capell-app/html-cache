@@ -21,9 +21,9 @@ Viewing cached URL details requires `capell-html-cache.view`; clearing a URL, fr
 
 ## What can be cached
 
-The default path caches anonymous `GET` HTML responses. It bypasses authenticated or session requests, authorisation headers, signed URLs, Livewire and Inertia requests, unapproved query strings, responses marked `no-store`, and packages that declare sensitive or non-cacheable output. It also rejects HTML containing authoring markers. Eligible `404` HTML can be cached with its original status.
+The default path caches anonymous `GET` HTML responses. Signed-in visitors read the stored copy, sent `private, no-store` so their session cookie is never shared; on a miss their page is rendered privately and never stored. It bypasses anonymous session requests outside the paths the application declared state-free, signed-in sessions carrying a flashed message, authorisation headers, signed URLs, Livewire and Inertia requests, unapproved query strings, responses marked `no-store`, and packages that declare sensitive or non-cacheable output. It also rejects HTML containing authoring markers. Eligible `404` HTML can be cached with its original status.
 
-Cache files are public render output. Any page that varies by a custom cookie, request header, account, currency, locale selector, cart, or other visitor state must have the relevant path, cookie, or header in the configured bypass rules. Do not disable the authenticated/session bypass unless every affected response is demonstrably identical and public.
+Cache files are public render output. Any page that varies by a custom cookie, request header, account, currency, locale selector, cart, or other visitor state must have the relevant path, cookie, or header in the configured bypass rules. Anything that differs for a signed-in visitor must come from a render hook fragment, which is rendered for each request, or be fetched after the page loads; set `cache_skip_authenticated` to `true` to render every signed-in request privately instead.
 
 Access Gate protected requests and requests carrying its browser token bypass HTML Cache. When introducing another personalised extension, verify its cache-safety contribution and test an anonymous cache hit before launch.
 

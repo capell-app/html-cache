@@ -140,9 +140,9 @@ function htmlCacheResidualCoverageSiteDomain(string $domain = 'example.test'): S
 {
     Model::setConnectionResolver(resolve(ConnectionResolverInterface::class));
 
-    $language = Language::query()->forceCreate([
+    // An install has one default language, and the database refuses a second one, so every call shares it.
+    $language = Language::query()->firstOrCreate(['code' => 'en'], [
         'name' => 'English',
-        'code' => 'en',
         'default' => true,
         'status' => true,
     ]);

@@ -36,6 +36,7 @@ use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteExtensionRegistry;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteGenerator;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
@@ -57,7 +58,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 function existingStaleCacheDomain(): SiteDomain
 {
@@ -2248,7 +2249,7 @@ it('keeps a stale mark that lands while the expiry is clearing its batch', funct
     // While the expiry works through /pricing, an editor changes /about.
     $edited = false;
     DB::listen(static function (QueryExecuted $query) use (&$edited): void {
-        if (! $edited && str_starts_with(strtolower($query->sql), 'update "stale_cached_urls"')) {
+        if (! $edited && str_starts_with(str_replace(['"', '`'], '', strtolower($query->sql)), 'update stale_cached_urls')) {
             $edited = true;
             MarkCachedUrlStaleAction::run('https://example.test/about', 'page_updated');
         }

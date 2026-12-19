@@ -14,6 +14,7 @@ use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -23,7 +24,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 it('withdraws scheduled-cache files and fences in-flight renders when a page becomes private or is deleted', function (string $change, bool $indexed): void {
     Storage::fake('page_cache');

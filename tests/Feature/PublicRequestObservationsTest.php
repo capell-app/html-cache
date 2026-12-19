@@ -11,6 +11,7 @@ use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Support\Telemetry\HtmlCacheRequestObservationStore;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Capell\Tests\Fixtures\Models\User;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -20,7 +21,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Lottery;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 beforeEach(function (): void {
     config(['capell-html-cache.enabled' => false, 'capell-html-cache.observation_recording.sample_rate' => 1]);

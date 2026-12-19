@@ -36,6 +36,7 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
@@ -47,7 +48,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 /**
  * Two published pages on one site, each cached at its own URL, plus a cached
@@ -421,7 +422,9 @@ it('withdraws a cached URL whose deferred dependency recording failed', function
     $site = targetedWithdrawalSite('scheduled');
     config()->set('capell-html-cache.model_event_registration_mode', 'deferred');
     // The dependency index refuses writes, as an unavailable database would.
-    DB::statement("CREATE TRIGGER refuse_cached_model_urls BEFORE INSERT ON cached_model_urls BEGIN SELECT RAISE(ABORT, 'Database unavailable'); END");
+    DB::statement(DB::connection()->getDriverName() === 'sqlite'
+        ? "CREATE TRIGGER refuse_cached_model_urls BEFORE INSERT ON cached_model_urls BEGIN SELECT RAISE(ABORT, 'Database unavailable'); END"
+        : "CREATE TRIGGER refuse_cached_model_urls BEFORE INSERT ON cached_model_urls FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Database unavailable'");
     $store = resolve(RetrievedModelStore::class);
     $store->track($site['a']);
 

@@ -23,6 +23,7 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\ArrayLock;
 use Illuminate\Cache\ArrayStore;
@@ -39,7 +40,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 const PUBLIC_READ_DIRECTORY_HTML = '<html><body>Directory</body></html>';
 

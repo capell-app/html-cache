@@ -29,6 +29,7 @@ use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Telemetry\HtmlCacheHitBuffer;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Capell\Tests\Fixtures\Models\User;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -45,7 +46,7 @@ use Symfony\Component\HttpFoundation\Cookie;
 
 require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 /**
  * @return object{calls: int}
@@ -1150,6 +1151,30 @@ it('does not write or publicly cache HTML containing a baked CSRF token', functi
         ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')
         ->and(htmlCachePageEntries())->toBe([]);
 });
+
+// Guard: a public page holding a Livewire form carries Livewire's per-visitor CSRF token and must stay out of the cache.
+it("does not write or publicly cache a page carrying Livewire's CSRF token", function (string $html): void {
+    Storage::fake('page_cache');
+    SiteDomain::factory()->create([
+        'scheme' => 'https',
+        'domain' => 'example.test',
+        'path' => null,
+    ]);
+    $request = Request::create('https://example.test/contact', Symfony\Component\HttpFoundation\Request::METHOD_GET);
+    app()->instance('request', $request);
+
+    $response = resolve(HtmlCacheMiddleware::class)->handle(
+        $request,
+        fn (): Response => response($html, 200, ['Content-Type' => 'text/html']),
+    );
+
+    capell_expect($response->headers->get('X-Frontend-Cache'))->toBe('BYPASS')
+        ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and(htmlCachePageEntries())->toBe([]);
+})->with([
+    'livewire scripts' => ['<body><div wire:snapshot="{}"></div><script src="/livewire/livewire.js" data-csrf="abc123"></script></body>'],
+    'livewire script config' => ['<body><script>window.livewireScriptConfig = {"csrf":"abc123","uri":"/livewire/update"};</script></body>'],
+]);
 
 it('does not fail public responses when a cache write fails', function (): void {
     $siteDomain = SiteDomain::factory()->create([

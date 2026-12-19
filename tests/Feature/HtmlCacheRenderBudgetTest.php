@@ -16,6 +16,7 @@ use Capell\HtmlCache\Support\Cache\HtmlFrontendOutputCacheInvalidator;
 use Capell\HtmlCache\Support\Cache\OriginRefreshLock;
 use Capell\HtmlCache\Support\Cache\RefreshWorkerHeartbeat;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Carbon\CarbonInterval;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -28,7 +29,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
 use Symfony\Component\HttpFoundation\Response;
 
-uses(HtmlCacheTestCase::class);
+uses(HtmlCacheTestCase::class, UsesIsolatedMigrationDatabase::class);
 
 beforeEach(function (): void {
     // The hard cap runs on a monotonic clock; tests drive it from application time.
@@ -311,7 +312,7 @@ it('clears a stale copy that no refresh replaced within the maximum stale age an
 
 function budgetUpdatesStaleRows(QueryExecuted $query): bool
 {
-    return str_starts_with(strtolower($query->sql), 'update "stale_cached_urls"');
+    return str_starts_with(str_replace(['"', '`'], '', strtolower($query->sql)), 'update stale_cached_urls');
 }
 
 it('clears a batch only under the origin refresh lock, so a deployment cannot acquire mid-clear', function (): void {

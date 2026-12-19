@@ -16,6 +16,8 @@ final class HtmlCacheOverviewFilamentWidget extends StatsOverviewWidget implemen
 {
     use GatedByRoleAndSettings;
 
+    protected ?string $pollingInterval = null;
+
     /** @var list<string> */
     protected static array $rolesConfigKeys = ['administrator', 'super_admin'];
 

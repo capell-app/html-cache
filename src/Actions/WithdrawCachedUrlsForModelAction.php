@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\Core\Contracts\Pageable;
 use Capell\Core\Exceptions\UrlMissingSiteDomainException;
 use Capell\Core\Facades\CapellCore;
 use Capell\Core\Models\Page;
@@ -47,7 +48,7 @@ final class WithdrawCachedUrlsForModelAction
      */
     public function handle(string $morphClass, int $modelKey): HtmlCacheWithdrawalData
     {
-        $isPage = $morphClass === (new Page)->getMorphClass();
+        $isPage = $this->servesOwnAddress($morphClass);
         $fullClearReason = $this->untrackedReason($morphClass);
         $dependants = [];
         $ownUrls = [];
@@ -61,7 +62,7 @@ final class WithdrawCachedUrlsForModelAction
             resolve(HtmlCachePublicationGuard::class)->fence([], array_keys($modelKeys));
 
             $dependants = $this->recordedDependants($modelKeys);
-            $ownUrls = $isPage ? $this->pageUrls($modelKey) : [];
+            $ownUrls = $isPage ? $this->pageUrls($morphClass, $modelKey) : [];
 
             if ($isPage && $ownUrls === []) {
                 $fullClearReason = 'the page has no served URL left to withdraw';
@@ -72,9 +73,12 @@ final class WithdrawCachedUrlsForModelAction
                     $fullClearReason = $isPage
                         ? 'the page is cached but no cached URL records it'
                         : 'no cached URL records this model yet';
-                } elseif ($isPage) {
+                } elseif ($morphClass === (new Page)->getMorphClass()) {
                     // Never cached and recorded by nothing cached: no cached
                     // page can show it. The fence above stops renders in flight.
+                    // Only a Page is trusted this far: a listing cached before it
+                    // recorded articles can still show one, so other models with
+                    // their own address clear everything below.
                     return HtmlCacheWithdrawalData::targeted(0);
                 } else {
                     $fullClearReason = 'no cached URL records this model yet';
@@ -106,6 +110,14 @@ final class WithdrawCachedUrlsForModelAction
         }
 
         return HtmlCacheWithdrawalData::targeted(WithdrawCachedUrlsAction::run($urls));
+    }
+
+    /**
+     * A page, or any model that serves its own address (a blog article).
+     */
+    private function servesOwnAddress(string $morphClass): bool
+    {
+        return is_a(Relation::getMorphedModel($morphClass) ?? $morphClass, Pageable::class, true);
     }
 
     /**
@@ -213,15 +225,16 @@ final class WithdrawCachedUrlsForModelAction
      *
      * @return list<array{0: string, 1: SiteDomain}>
      */
-    private function pageUrls(int $pageId): array
+    private function pageUrls(string $morphClass, int $pageId): array
     {
         $urls = [];
-        $page = Page::query()->withTrashed()->find($pageId);
-        $pageDeletedAt = $page instanceof Page ? $page->getAttribute($page->getDeletedAtColumn()) : null;
+        $modelClass = Relation::getMorphedModel($morphClass) ?? $morphClass;
+        $page = is_a($modelClass, Model::class, true) ? (new $modelClass)->newQueryWithoutScopes()->find($pageId) : null;
+        $pageDeletedAt = $page instanceof Model ? $page->getAttribute('deleted_at') : null;
 
         $pageUrls = PageUrl::query()
             ->withTrashed()
-            ->where('pageable_type', (new Page)->getMorphClass())
+            ->where('pageable_type', $morphClass)
             ->where('pageable_id', $pageId)
             ->where(static function (Builder $query) use ($pageDeletedAt): void {
                 $query->whereNull('deleted_at');

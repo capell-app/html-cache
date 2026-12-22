@@ -15,6 +15,7 @@ use Capell\HtmlCache\Actions\NotifyClearCachedPagesAction;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\HtmlCache\Filament\Components\Tables\Columns\PageCachedIconColumn;
 use Capell\HtmlCache\Filament\Concerns\HasPageCacheNotification;
+use Capell\HtmlCache\Filament\Resources\CachedModelUrls\CachedModelUrlResource;
 use Capell\HtmlCache\Jobs\ClearAuthorisedPageCacheJob;
 use Capell\HtmlCache\Livewire\SiteHealthCacheMap;
 use Capell\HtmlCache\Models\CachedModelUrl;
@@ -95,6 +96,7 @@ function htmlCacheAuthorizationSiteUser(Site $site, array $permissions): User
     PermissionTeamContext::run($site->id, function () use ($user, $site, $roleName, $permissions): void {
         $role = Role::findOrCreate($roleName, 'web');
         $role->syncPermissions(array_map(fn (HtmlCachePermission $permission): string => $permission->value, $permissions));
+
         $user->assignRoleForSite($site, $roleName);
     }, $user);
 
@@ -107,6 +109,7 @@ function htmlCacheAuthorizationInvokeColumn(PageUrl|Page $record): void
 {
     $column = PageCachedIconColumn::make('cached');
     $column->record($record);
+
     $action = $column->getAction();
     throw_unless($action instanceof Closure, RuntimeException::class, 'Expected a page cache clear callback.');
     $action($record);
@@ -165,6 +168,7 @@ it('queues an attributed clear for a page on a site the user may clear', functio
 
     $column = PageCachedIconColumn::make('cached');
     $column->record($pageUrl);
+
     expect($column->isClickDisabled())->toBeFalse();
 
     htmlCacheAuthorizationInvokeColumn($pageUrl);
@@ -485,4 +489,15 @@ it('syncs the HTML cache permissions when the first user authenticates, not whil
     event(new Authenticated('web', User::factory()->create()));
 
     expect(Permission::query()->where('name', HtmlCachePermission::cases()[0]->value)->exists())->toBeTrue();
+});
+
+it('keeps cached addresses out of the admin-wide search for someone who may view them', function (): void {
+    Role::findOrCreate('super_admin', 'web');
+    $user = User::factory()->create();
+    $user->assignRole('super_admin');
+
+    test()->actingAs($user);
+
+    expect(CachedModelUrlResource::canViewAny())->toBeTrue()
+        ->and(CachedModelUrlResource::canGloballySearch())->toBeFalse();
 });

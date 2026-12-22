@@ -31,6 +31,9 @@ final class CachedModelUrlResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'url';
 
+    /** Cache records repeat page addresses and would bury the page itself in the admin-wide search. */
+    protected static bool $isGloballySearchable = false;
+
     #[Override]
     public static function form(Schema $schema): Schema
     {

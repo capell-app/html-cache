@@ -17,6 +17,7 @@ use Capell\Frontend\Support\Render\RenderHookFragmentRegistry;
 use Capell\Frontend\Support\Render\RenderHookRegistry;
 use Capell\Frontend\Support\Routing\FrontendRouteMiddlewareRegistry;
 use Capell\Frontend\Support\Security\PublicHtmlSafetyInspector;
+use Capell\Frontend\Support\Security\PublicLivewireScripts;
 use Capell\HtmlCache\Actions\RecordHtmlCacheHitAction;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Jobs\FlushHtmlCacheHitBatchJob;
@@ -1175,6 +1176,35 @@ it("does not write or publicly cache a page carrying Livewire's CSRF token", fun
     'livewire scripts' => ['<body><div wire:snapshot="{}"></div><script src="/livewire/livewire.js" data-csrf="abc123"></script></body>'],
     'livewire script config' => ['<body><script>window.livewireScriptConfig = {"csrf":"abc123","uri":"/livewire/update"};</script></body>'],
 ]);
+
+// Bug caught: a public Livewire page (Sitemap, Blog, Events and Archive listings) baked the visitor's
+// token into Livewire's script tag, so it was never stored. Capell's frontend now renders that tag
+// with an empty placeholder and fills it in client-side; the cache must accept exactly that markup.
+it('stores a public Livewire page whose Livewire script tag carries only the empty token placeholder', function (): void {
+    Storage::fake('page_cache');
+    SiteDomain::factory()->create([
+        'scheme' => 'https',
+        'domain' => 'example.test',
+        'path' => null,
+    ]);
+    session()->start();
+    session()->regenerateToken();
+    $visitorToken = csrf_token();
+    $html = '<html><head></head><body><main>Sitemap</main>'
+        . PublicLivewireScripts::render()
+        . '</body></html>';
+    $request = Request::create('https://example.test/sitemap', Symfony\Component\HttpFoundation\Request::METHOD_GET);
+    app()->instance('request', $request);
+
+    $response = resolve(HtmlCacheMiddleware::class)->handle(
+        $request,
+        fn (): Response => response($html, 200, ['Content-Type' => 'text/html']),
+    );
+
+    capell_expect($html)->toContain('data-update-uri')->not->toContain($visitorToken)
+        ->and($response->headers->get('X-Frontend-Cache'))->toBe('MISS')
+        ->and(htmlCachePageEntries())->toHaveCount(1);
+});
 
 it('does not fail public responses when a cache write fails', function (): void {
     $siteDomain = SiteDomain::factory()->create([

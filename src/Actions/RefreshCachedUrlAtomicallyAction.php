@@ -117,6 +117,17 @@ final class RefreshCachedUrlAtomicallyAction
                     throw new StaleCachedUrlClaimSupersededException($message);
                 }
 
+                // A page that bakes a visitor's token into its HTML (a Livewire page) is refused by the
+                // shared cache on every render, yet its URL is still tracked and so is marked stale. With
+                // no stored copy there is nothing stale to regenerate; a stored copy still fails so it is
+                // never left serving.
+                if ($rejectionReason === HtmlCacheEligibilityReason::BakedSessionToken
+                    && ! $this->hasStoredCopy($staleCachedUrl)) {
+                    $this->evictUnstoredPageScope($request, $staleCachedUrl, $suppressInlineEdgePurge);
+
+                    throw new StaleCachedUrlNotApplicableException($rejectionReason, $message);
+                }
+
                 throw new RuntimeException($message);
             }
 
@@ -125,6 +136,65 @@ final class RefreshCachedUrlAtomicallyAction
         } finally {
             app()->instance('request', $previousRequest);
         }
+    }
+
+    /**
+     * Runs a deletion inside the publication lock: take the row lock and re-check the claim before
+     * any file is removed, so a newer owner's page survives.
+     *
+     * @return Closure(Closure(): bool): bool
+     */
+    private function underClaim(StaleCachedUrl $staleCachedUrl, string $supersededMessage): Closure
+    {
+        $claimToken = $staleCachedUrl->claim_token;
+
+        return static fn (Closure $delete): bool => DB::transaction(static function () use ($staleCachedUrl, $claimToken, $delete, $supersededMessage): bool {
+            $current = StaleCachedUrl::query()
+                ->whereKey($staleCachedUrl->getKey())
+                ->lockForUpdate()
+                ->first();
+
+            if (! $current instanceof StaleCachedUrl
+                || $current->status !== StaleCachedUrl::STATUS_PROCESSING
+                || ! is_string($claimToken)
+                || $current->claim_token !== $claimToken) {
+                throw new StaleCachedUrlClaimSupersededException($supersededMessage);
+            }
+
+            return $delete();
+        });
+    }
+
+    /**
+     * Not applicable means nothing is stored: evict the URL's whole scope, including the variant
+     * copies a vary header files under other keys, which the row's own paths do not name. A copy
+     * left behind would keep serving, and a terminal row is no longer picked up by expiry.
+     */
+    private function evictUnstoredPageScope(Request $request, StaleCachedUrl $staleCachedUrl, bool $suppressInlineEdgePurge): void
+    {
+        resolve(RetireCachedUrlAction::class)->evict(
+            $staleCachedUrl->url,
+            $staleCachedUrl->cache_path,
+            $staleCachedUrl->error_cache_path,
+            $staleCachedUrl->site_id,
+            $staleCachedUrl->site_domain_id,
+            $suppressInlineEdgePurge,
+            $request,
+            $this->underClaim($staleCachedUrl, sprintf('Unable to finish "%s" as not applicable; stale row claim is no longer current.', $staleCachedUrl->url)),
+        );
+    }
+
+    private function hasStoredCopy(StaleCachedUrl $staleCachedUrl): bool
+    {
+        $disk = Storage::disk('page_cache');
+
+        foreach ([$staleCachedUrl->cache_path, $staleCachedUrl->error_cache_path] as $cachePath) {
+            if (is_string($cachePath) && $cachePath !== '' && $disk->exists(HtmlCacheFilesystem::normalizeRelativePath($cachePath))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function assertStoredCachePathsAreSafe(StaleCachedUrl $staleCachedUrl): void
@@ -196,24 +266,7 @@ final class RefreshCachedUrlAtomicallyAction
             return;
         }
 
-        $claimToken = $staleCachedUrl->claim_token;
-        // Runs inside the publication lock, like the publish path: take the row lock and
-        // re-check the claim before any file is removed, so a newer owner's page survives.
-        $underClaim = static fn (Closure $delete): bool => DB::transaction(static function () use ($staleCachedUrl, $claimToken, $delete): bool {
-            $current = StaleCachedUrl::query()
-                ->whereKey($staleCachedUrl->getKey())
-                ->lockForUpdate()
-                ->first();
-
-            if (! $current instanceof StaleCachedUrl
-                || $current->status !== StaleCachedUrl::STATUS_PROCESSING
-                || ! is_string($claimToken)
-                || $current->claim_token !== $claimToken) {
-                throw new StaleCachedUrlClaimSupersededException(sprintf('Unable to retire the cached 404 for "%s"; stale row claim is no longer current.', $staleCachedUrl->url));
-            }
-
-            return $delete();
-        });
+        $underClaim = $this->underClaim($staleCachedUrl, sprintf('Unable to retire the cached 404 for "%s"; stale row claim is no longer current.', $staleCachedUrl->url));
 
         resolve(RetireCachedUrlAction::class)->evict(
             $staleCachedUrl->url,

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Observers;
 
+use Capell\Core\Contracts\Pageable;
 use Capell\Core\Enums\PublishVisibilityStateEnum;
 use Capell\Core\Facades\CapellCore;
+use Capell\Core\Models\Contracts\Publishable;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
@@ -17,10 +19,17 @@ use Capell\HtmlCache\Actions\ClearCachedUrlsForModelAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlsForModelStaleAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlsForSiteStaleAction;
 use Capell\HtmlCache\Actions\WithdrawCachedUrlsForModelAction;
+use Capell\HtmlCache\Support\Cache\HtmlCacheWatchedModels;
 use Illuminate\Database\Eloquent\Model;
 
 final class HtmlCacheModelInvalidationObserver implements Resettable
 {
+    /**
+     * What decides which listings carry a publishable model with its own address: when it shows, where, and under
+     * whose name. A model without a column simply never reports it changed.
+     */
+    private const array LISTING_ATTRIBUTES = ['visible_from', 'site_id', 'author_id'];
+
     /** @var array<class-string<Model>, true>|null */
     private ?array $capellModelClasses = null;
 
@@ -104,6 +113,20 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             }
         }
 
+        if ($this->handlesOwnPublication($model)) {
+            return;
+        }
+
+        if ($this->watchedModels()->watches($model)) {
+            if (! $this->watchedModels()->changed($model)) {
+                return;
+            }
+
+            $this->dispatchClearCachedUrlsForModel($model);
+
+            return;
+        }
+
         if ($model instanceof Site && $model->wasChanged('theme_id')) {
             $this->dispatchMarkSiteCachedUrlsStale($model);
 
@@ -145,7 +168,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             return;
         }
 
-        if (! $this->shouldInvalidateForModel($model)) {
+        if (! $this->shouldInvalidateForModel($model) && ! $this->watchedModels()->watches($model)) {
             return;
         }
 
@@ -272,14 +295,65 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
         };
     }
 
-    private function isPublic(Page $page): bool
+    /**
+     * Any other publishable model that serves its own address (a blog article) goes through the same steps as a
+     * Page. Returns whether it dealt with the update.
+     *
+     * Leaving public view withdraws its addresses, in scheduled mode too, because a stale-marked file is still
+     * served. Joining public view, or staying public while a change moves it between listings (its date, site or
+     * author), adds it to listings that do not record it yet, and its own address may hold a cached 404 from before.
+     */
+    private function handlesOwnPublication(Model $model): bool
     {
-        return $page->publishVisibilityState() === PublishVisibilityStateEnum::published;
+        if ($model instanceof Page || ! $model instanceof Publishable || ! $model instanceof Pageable) {
+            return false;
+        }
+
+        if ($model->wasChanged(['visible_from', 'visible_until'])) {
+            if (! $this->isPublic($model)) {
+                $this->dispatchWithdrawModel($model);
+
+                return true;
+            }
+
+            if (! $this->isPublic($this->previousState($model))) {
+                ClearAllHtmlCacheAction::dispatch()->afterCommit();
+
+                return true;
+            }
+        }
+
+        if ($this->isPublic($model) && $model->wasChanged(self::LISTING_ATTRIBUTES)) {
+            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+
+            return true;
+        }
+
+        return false;
     }
 
-    private function previousState(Page $page): Page
+    private function watchedModels(): HtmlCacheWatchedModels
     {
-        return $page->newInstance()->setRawAttributes([...$page->getAttributes(), ...$page->getPrevious()]);
+        return resolve(HtmlCacheWatchedModels::class);
+    }
+
+    private function isPublic(Model&Publishable $model): bool
+    {
+        return $model->publishVisibilityState() === PublishVisibilityStateEnum::published;
+    }
+
+    /**
+     * @template TModel of Model&Publishable
+     *
+     * @param  TModel  $model
+     * @return TModel
+     */
+    private function previousState(Model&Publishable $model): Model&Publishable
+    {
+        /** @var TModel $previous */
+        $previous = $model->newInstance()->setRawAttributes([...$model->getAttributes(), ...$model->getPrevious()]);
+
+        return $previous;
     }
 
     private function dispatchWithdrawModel(Model $model): void

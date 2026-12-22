@@ -87,6 +87,7 @@ use Capell\HtmlCache\Support\Cache\HtmlCacheFilesystem;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
+use Capell\HtmlCache\Support\Cache\HtmlCacheWatchedModels;
 use Capell\HtmlCache\Support\Cache\HtmlFrontendOutputCacheInvalidator;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\Purgers\CloudflareCachePurger;
@@ -195,6 +196,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
 
         $this->app->singleton(ModelEventRegistrar::class);
         $this->app->singleton(HtmlCacheModelInvalidationObserver::class);
+        $this->app->singleton(HtmlCacheWatchedModels::class);
         $this->app->tag([HtmlCacheModelInvalidationObserver::class], Resettable::TAG);
         // Scoped so one request reuses the guard's table-installed check; the
         // lock bookkeeping that must span instances is static.

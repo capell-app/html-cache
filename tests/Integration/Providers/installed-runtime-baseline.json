@@ -5,9 +5,9 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "86349f8d6ac689127394ade6baeb73fc8f5f77a6",
+                "commit": "4730852fd352c49c731c18afb76fc8f1c02e3b28",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "59cdd6a6fa64f84e995aaf2d0fb4ccb3e924ae0f1860310e1e421257a5031994",
+                    "Providers/HtmlCacheServiceProvider.php": "8e62ec8a306b007f495bcfbaafcfca48425f3d5375d982da517ef40fcd5a75a8",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": null
@@ -228,6 +228,17 @@
                             {
                                 "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore",
                                 "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore"
+                            }
+                        ],
+                        "shared": true
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels"
                             }
                         ],
                         "shared": true
@@ -1427,6 +1438,17 @@
                             {
                                 "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore",
                                 "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore"
+                            }
+                        ],
+                        "shared": true
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels"
                             }
                         ],
                         "shared": true
@@ -2099,9 +2121,9 @@
         "cache-enabled": {
             "source": {
                 "ref": "HEAD",
-                "commit": "86349f8d6ac689127394ade6baeb73fc8f5f77a6",
+                "commit": "4730852fd352c49c731c18afb76fc8f1c02e3b28",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "59cdd6a6fa64f84e995aaf2d0fb4ccb3e924ae0f1860310e1e421257a5031994",
+                    "Providers/HtmlCacheServiceProvider.php": "8e62ec8a306b007f495bcfbaafcfca48425f3d5375d982da517ef40fcd5a75a8",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": "packages/html-cache/tests/Integration/Providers/Fixtures/cache-enabled.php"
@@ -2322,6 +2344,17 @@
                             {
                                 "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore",
                                 "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore"
+                            }
+                        ],
+                        "shared": true
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels"
                             }
                         ],
                         "shared": true
@@ -3517,6 +3550,17 @@
                             {
                                 "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore",
                                 "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheStore"
+                            }
+                        ],
+                        "shared": true
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlCacheWatchedModels"
                             }
                         ],
                         "shared": true

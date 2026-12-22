@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
-use Capell\Core\Models\Page;
+use Capell\Core\Contracts\Pageable;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\SiteDomain;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
@@ -23,8 +24,10 @@ final class ResolveCachedUrlsForModelAction
     use AsObject;
 
     /**
-     * Resolve tracked URLs without changing cache state. Page URLs also cover
-     * uncaptured entries, including cached draft-page 404 responses.
+     * Resolve tracked URLs without changing cache state. The addresses of a
+     * page, or of any other model that serves its own address (a blog
+     * article), also cover uncaptured entries, including cached 404 responses
+     * stored while the model was a draft or scheduled.
      *
      * @return Collection<int, string>
      */
@@ -47,7 +50,7 @@ final class ResolveCachedUrlsForModelAction
             ->unique()
             ->values();
 
-        if ($includePageUrls && $morphClass === (new Page)->getMorphClass()) {
+        if ($includePageUrls && is_a(Relation::getMorphedModel($morphClass) ?? $morphClass, Pageable::class, true)) {
             $pageUrls = PageUrl::query()
                 ->where('pageable_type', $morphClass)
                 ->where('pageable_id', $key)

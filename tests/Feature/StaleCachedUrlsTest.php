@@ -605,6 +605,103 @@ it('records the exact rejected check when response headers look publicly cacheab
     'baked session token' => ['token', 'baked_session_token'],
 ]);
 
+/**
+ * A Livewire page (the Site Discovery sitemap) carries the visitor's CSRF token in its script tag, so
+ * the shared cache refuses it on every render. The model-URL tracking still records the URL, so a full
+ * refresh marks it stale.
+ */
+function visitorVariantCachePath(SiteDomain $siteDomain, string $url): string
+{
+    $visitor = Request::create($url);
+    $visitor->headers->set('Accept-Language', 'fr');
+
+    return resolve(HtmlCachePathResolver::class)->pathForRequestUrl($visitor, $siteDomain);
+}
+
+function refreshLivewirePageWithBakedToken(bool $storedCopy, bool $variantCopy = false): StaleCachedUrl
+{
+    Storage::fake('page_cache');
+
+    $siteDomain = existingStaleCacheDomain();
+    $url = 'https://example.test/sitemap';
+    $cachePath = resolve(HtmlCachePathResolver::class)->pathForUrl('/sitemap', $siteDomain);
+
+    config()->set('capell-html-cache.enabled', true);
+    config()->set('capell-html-cache.cache_vary_headers', $variantCopy ? ['Accept-Language'] : ['Accept-Encoding']);
+    // Computed after the vary headers are set, so a stored copy sits under the key a request for it would use.
+    $cachePath = resolve(HtmlCachePathResolver::class)->pathForUrl('/sitemap', $siteDomain);
+
+    if ($storedCopy) {
+        Storage::disk('page_cache')->put($cachePath, 'old cached page');
+    }
+
+    if ($variantCopy) {
+        // A visitor's copy, filed under their own vary key rather than the key the refresh renders under.
+        Storage::disk('page_cache')->put(visitorVariantCachePath($siteDomain, $url), 'old french copy');
+    }
+
+    $kernel = Mockery::mock(Kernel::class);
+    $kernel->shouldReceive('handle')->once()->andReturnUsing(static function (Request $request): Response {
+        $origin = response(
+            '<main>Sitemap</main><script src="https://example.test/livewire/livewire.js" data-csrf="visitor-token" data-update-uri="https://example.test/livewire/update"></script>',
+            200,
+            ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'max-age=300, public, s-maxage=1800'],
+        );
+
+        return resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): Response => $origin);
+    });
+    $kernel->shouldReceive('terminate')->once();
+    app()->instance(Kernel::class, $kernel);
+
+    $staleCachedUrl = StaleCachedUrl::query()->create([
+        'url' => $url,
+        'url_hash' => CachedModelUrl::hashUrl($url),
+        'path' => '/sitemap',
+        'stale_key' => StaleCachedUrl::staleKey(CachedModelUrl::hashUrl($url), $siteDomain->site_id, $siteDomain->id, '/sitemap'),
+        'site_id' => $siteDomain->site_id,
+        'site_domain_id' => $siteDomain->getKey(),
+        'language_id' => $siteDomain->language_id,
+        'cache_path' => $cachePath,
+        'error_cache_path' => resolve(HtmlCachePathResolver::class)->pathForUrl('/sitemap', $siteDomain, error: true),
+        'reason' => 'manual_clear',
+        'status' => StaleCachedUrl::STATUS_PENDING,
+    ]);
+
+    $result = ProcessStaleHtmlCacheAction::run(1);
+
+    expect($result->attempted)->toBe(1)
+        ->and(Storage::disk('page_cache')->exists($cachePath))->toBe($storedCopy);
+
+    return $staleCachedUrl->refresh();
+}
+
+it('does not fail a refresh for a page the shared cache never stored because it bakes in a session token', function (): void {
+    $staleCachedUrl = refreshLivewirePageWithBakedToken(storedCopy: false);
+
+    expect($staleCachedUrl->status)->toBe(StaleCachedUrl::STATUS_NOT_APPLICABLE)
+        ->and($staleCachedUrl->isTerminal())->toBeTrue()
+        ->and($staleCachedUrl->last_error)->toContain('not cacheable', 'Reason: baked_session_token')
+        ->not->toContain('visitor-token');
+});
+
+it('evicts a visitor variant copy before finishing a baked-token refresh as not applicable', function (): void {
+    $staleCachedUrl = refreshLivewirePageWithBakedToken(storedCopy: false, variantCopy: true);
+    $siteDomain = SiteDomain::query()->findOrFail($staleCachedUrl->site_domain_id);
+    $variantPath = visitorVariantCachePath($siteDomain, 'https://example.test/sitemap');
+
+    expect($variantPath)->not->toBe($staleCachedUrl->cache_path)
+        ->and($staleCachedUrl->status)->toBe(StaleCachedUrl::STATUS_NOT_APPLICABLE)
+        ->and(Storage::disk('page_cache')->exists($variantPath))->toBeFalse();
+});
+
+it('still fails a refresh for a stored page that now bakes in a session token', function (): void {
+    $staleCachedUrl = refreshLivewirePageWithBakedToken(storedCopy: true);
+
+    expect($staleCachedUrl->status)->toBe(StaleCachedUrl::STATUS_FAILED)
+        ->and($staleCachedUrl->last_error)->toContain('not cacheable', 'Reason: baked_session_token')
+        ->and(Storage::disk('page_cache')->get((string) $staleCachedUrl->cache_path))->toBe('old cached page');
+});
+
 it('uses middleware cacheability rules during stale refresh', function (): void {
     Storage::fake('page_cache');
 

@@ -650,7 +650,8 @@ it('keeps transient origin rejections retryable across cache consumers', functio
     }
 
     $origin->reject = false;
-    app()->instance(RenderHookFragmentRegistry::class, new RenderHookFragmentRegistry);
+    // Bound as the provider binds it: each page that is drawn makes its own.
+    app()->scoped(RenderHookFragmentRegistry::class);
     if ($entry === 'process-stale') {
         $result = ProcessStaleHtmlCacheAction::run(1);
         expect($result->succeeded)->toBe(1)->and($result->failed)->toBe(0);
@@ -925,7 +926,9 @@ it('enforces accepted status origin reason disablement and purge suppression at 
         return response('origin private output', $status, ['Content-Type' => 'text/html', 'Cache-Control' => 'private, no-store', 'Location' => '/destination']);
     };
     Route::get('/page', $origin)->middleware(HtmlCacheMiddleware::class);
-    $retired = $enabled && (($status >= 200 && $status < 300) || in_array($status, [301, 308], true));
+    // A temporary redirect takes the address out of the store on a refresh, and nowhere else.
+    $refreshes = ! in_array($entry, ['middleware', 'retirement', 'static generation'], true);
+    $retired = $enabled && (($status >= 200 && $status < 300) || in_array($status, [301, 308], true) || ($refreshes && $status === 302));
     $failure = null;
     $stale = null;
     if ($entry === 'middleware' || $entry === 'retirement') {

@@ -15,6 +15,7 @@ use Capell\Core\Support\PublicRead\PublicArtefactPermit;
 use Capell\Frontend\Support\Loader\SiteLoader;
 use Capell\Frontend\Support\Loader\SiteResolver;
 use Capell\HtmlCache\Models\HtmlCacheModelWithdrawal;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Closure;
@@ -41,6 +42,14 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
 
     /** Model keys ("morph:id") a render retrieved, so publication can refuse renders of withdrawn models. */
     public const string RENDERED_MODELS_ATTRIBUTE = 'capell.html_cache.rendered_models';
+
+    /** Access Gate's answer whether the page may be stored, for its own listener too: a Closure(bool=): bool. True reads its rules again. */
+    private const string PAGE_MAY_BE_STORED_ATTRIBUTE = 'access_gate.page_may_be_stored';
+
+    private const string PAGE_MAY_BE_STORED = 'capell.access-gate.page-may-be-stored';
+
+    /** The rules a page was rendered under when they change at a known moment, so that no disk copy of it may be made. */
+    private const string TIME_BOUNDED_STAMP_ATTRIBUTE = 'capell.html_cache.time_bounded_stamp';
 
     private const string STAMP_SEPARATOR = '#';
 
@@ -93,11 +102,73 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
         // is then resolved from the request, because capture runs ahead of the
         // frontend: another site's schedule must not bound this site's stamp.
         $token = $this->snapshot(self::urlKey($request));
-        $token = $token === null ? null : $token . self::STAMP_SEPARATOR . PublicReadDiskCopyPolicy::buildKey($this->requestSiteId($request));
+        $mayBeStored = $this->askAccessGate();
+        $siteId = $this->requestSiteId($request);
+        $token = $token === null ? null : $token . self::STAMP_SEPARATOR . PublicReadDiskCopyPolicy::buildKey($siteId);
+        $stamp = PublicReadDiskCopyPolicy::stamp($siteId);
 
         $request->attributes->set(self::REQUEST_TOKEN_ATTRIBUTE, $token);
 
+        if ($stamp?->validUntil instanceof CarbonImmutable) {
+            $request->attributes->set(self::TIME_BOUNDED_STAMP_ATTRIBUTE, $stamp);
+        }
+
+        if ($mayBeStored instanceof Closure) {
+            $request->attributes->set(self::PAGE_MAY_BE_STORED_ATTRIBUTE, $mayBeStored);
+        }
+
         return $token;
+    }
+
+    /**
+     * Whether a page may still go out to shared caches with a public header of
+     * its own. It was not stored here, so nothing asked Access Gate since it
+     * was made: its rules are read once more. False when they changed or
+     * cannot be read.
+     */
+    public function mayStayPublic(Request $request): bool
+    {
+        try {
+            $answer = $request->attributes->get(self::PAGE_MAY_BE_STORED_ATTRIBUTE) ?? $this->askAccessGate();
+
+            return ! $answer instanceof Closure || $answer(true) === true;
+        } catch (Throwable $throwable) {
+            report($throwable);
+
+            return false;
+        }
+    }
+
+    /**
+     * The moment before which every copy of this page has to be gone, for a page
+     * that is not stored here only because its rules change then. Null when it
+     * may not be kept at all: the rules or the content changed while it was made,
+     * or they cannot be read. The same questions publish() asks before it writes.
+     */
+    public function publicUntil(Request $request): ?CarbonImmutable
+    {
+        $token = $this->token($request);
+        $builtUnder = $request->attributes->get(self::TIME_BOUNDED_STAMP_ATTRIBUTE);
+
+        if ($token === null || ! $builtUnder instanceof PublicReadStampData) {
+            return null;
+        }
+
+        try {
+            // Answered from the reading the fresh stamp makes.
+            $mayBeStored = $this->askAccessGate();
+            $fresh = PublicReadDiskCopyPolicy::freshStamp($this->requestSiteId($request));
+
+            return $fresh?->key() === $builtUnder->key()
+                && (! $mayBeStored instanceof Closure || $mayBeStored() === true)
+                && $this->snapshot(self::urlKey($request)) === explode(self::STAMP_SEPARATOR, $token, 2)[0]
+                    ? $builtUnder->validUntil
+                    : null;
+        } catch (Throwable $throwable) {
+            report($throwable);
+
+            return null;
+        }
     }
 
     public function token(Request $request): ?string
@@ -147,15 +218,21 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
      */
     public function publish(?string $token, Closure $publish, array $renderedModelKeys = []): bool
     {
-        if ($token === null) {
+        if ($token === null || StoredPagesSwitch::extensionIsOff()) {
             return false;
         }
 
         $parts = explode(self::STAMP_SEPARATOR, $token, 2);
         $builtUnder = PublicReadStampData::fromKey($parts[1] ?? '');
+        // Answered under the lock, from the reading Core's fresh stamp makes there.
+        $mayBeStored = $this->askAccessGate();
 
         try {
-            return PublishPublicArtefactAction::run($this, PublicReadDiskCopyPolicy::siteId(), $builtUnder, [], function (PublicArtefactPermit $permit) use ($parts, $publish, $renderedModelKeys): bool {
+            return PublishPublicArtefactAction::run($this, PublicReadDiskCopyPolicy::siteId(), $builtUnder, [], function (PublicArtefactPermit $permit) use ($parts, $publish, $renderedModelKeys, $mayBeStored): bool {
+                if ($mayBeStored instanceof Closure && $mayBeStored() !== true) {
+                    return false;
+                }
+
                 [$generation, $urlKey, $counter, $sequence] = array_pad(explode('|', $parts[0], 4), 4, null);
 
                 $handle = $this->exclusiveHandle;
@@ -176,6 +253,9 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
                 if ($this->anyWithdrawnAfter($renderedModelKeys, is_numeric($sequence) ? (int) $sequence : 0)) {
                     return false;
                 }
+
+                // A page is worth storing without the note; the failure is still reported.
+                rescue(static fn () => PublicFilesNote::write(resolve(HtmlCacheStore::class)->root()));
 
                 return $publish($permit);
             });
@@ -402,6 +482,19 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
     public function fenceIdentity(): string
     {
         return 'html-cache:' . $this->lockPath();
+    }
+
+    /** Access Gate is optional, so its question is found by name. Null without it, or with a version that asks by itself. */
+    private function askAccessGate(): ?Closure
+    {
+        if (! app()->bound(self::PAGE_MAY_BE_STORED)) {
+            return null;
+        }
+
+        $ask = app()->make(self::PAGE_MAY_BE_STORED);
+        $answer = $ask instanceof Closure ? $ask() : null;
+
+        return $answer instanceof Closure ? $answer : static fn (): bool => false;
     }
 
     /** The site the request is served by, retained on the request so the stamp and the publish agree. */

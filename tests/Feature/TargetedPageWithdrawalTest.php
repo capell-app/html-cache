@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use Capell\Core\Contracts\PublicRead\EvaluatesPublicPageReadCandidatesIndividually;
+use Capell\Core\Contracts\PublicRead\PublicPageReadEligibility;
+use Capell\Core\Contracts\PublicRead\SchedulesPublicReadTransitions;
+use Capell\Core\Data\PublicRead\PublicPageReadCandidateData;
 use Capell\Core\Data\Rendering\FrontendRuntimeManifestData;
 use Capell\Core\Enums\Rendering\RenderingStrategyEnum;
 use Capell\Core\Models\Layout;
@@ -9,6 +13,7 @@ use Capell\Core\Models\Page;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Support\Database\RuntimeSchemaState;
+use Capell\Core\Support\PublicRead\PublicPageReadEligibilityRegistry;
 use Capell\Frontend\Actions\InvalidateDueScheduledPublicationCachesAction;
 use Capell\Frontend\Contracts\RenderedModelTracker;
 use Capell\Frontend\Data\Assets\FrontendResourcePlanData;
@@ -230,6 +235,27 @@ it('withdraws a page published before the withdrawal whose dependencies are reco
         ->and(Storage::disk('page_cache')->exists($site['paths']['b']))->toBeTrue();
 });
 
+it('clears a page that shows 1,500 records when one of them is withdrawn', function (string $change): void {
+    $site = targetedWithdrawalSite('scheduled');
+    $pageId = targetedPageId($site['a']);
+    $url = 'https://targeted.example.test/showcase';
+    $path = resolve(HtmlCachePathResolver::class)->pathForUrl('/showcase', $site['domain']);
+    Storage::disk('page_cache')->put($path, 'Cached showcase');
+
+    RecordCachedModelUrlsAction::run($url, [
+        $site['a']->getMorphClass() => [...range($pageId + 1_000, $pageId + 1_748), $pageId],
+        'media' => range(1, 750),
+    ], CarbonImmutable::now()->subMinute());
+
+    expect(CachedModelUrl::query()->where('url', $url)->count())->toBe(1_500);
+
+    withdrawPage($site['a'], $change);
+
+    expect(Storage::disk('page_cache')->exists($path))->toBeFalse()
+        ->and(CachedModelUrl::query()->where('url', $url)->exists())->toBeFalse()
+        ->and(Storage::disk('page_cache')->exists($site['paths']['b']))->toBeTrue();
+})->with(['unpublished', 'deleted']);
+
 it('clears the whole cache and says why when the page is cached but no cached URL records it', function (string $change): void {
     $site = targetedWithdrawalSite('scheduled', recordDependencies: false);
     $log = Log::spy();
@@ -245,6 +271,38 @@ it('clears the whole cache and says why when the page is cached but no cached UR
     $log->shouldHaveReceived('info')
         ->withArgs(static fn (string $message, array $context): bool => $context['reason'] === 'the page is cached but no cached URL records it')
         ->once();
+})->with(['unpublished', 'deleted']);
+
+it('purges the whole edge when a page is withdrawn while an access rule is still to change', function (string $change): void {
+    $site = targetedWithdrawalSite('scheduled');
+    // Nothing is on disk or recorded in that time: only browsers and the CDN keep the open pages.
+    ClearAllHtmlCacheAction::run();
+    $site['purges']->exchangeArray([]);
+    resolve(PublicPageReadEligibilityRegistry::class)->register(new readonly class(CarbonImmutable::now()->addHour()) implements PublicPageReadEligibility, SchedulesPublicReadTransitions
+    {
+        use EvaluatesPublicPageReadCandidatesIndividually;
+
+        public function __construct(private CarbonImmutable $transition) {}
+
+        public function key(): string
+        {
+            return 'test-scheduled-area';
+        }
+
+        public function isPubliclyReadable(PublicPageReadCandidateData $candidate): bool
+        {
+            return true;
+        }
+
+        public function nextPublicReadTransitionAfter(CarbonImmutable $now, ?int $siteId = null): ?CarbonImmutable
+        {
+            return $now->lessThan($this->transition) ? $this->transition : null;
+        }
+    });
+
+    withdrawPage($site['a'], $change);
+
+    expect(array_any($site['purges']->getArrayCopy(), static fn (EdgeCachePurgeData $purge): bool => $purge->purgeAll))->toBeTrue();
 })->with(['unpublished', 'deleted']);
 
 it('clears the whole cache when the page has no served URL left to withdraw', function (): void {

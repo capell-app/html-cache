@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Capell\Core\Contracts\Rendering\RenderHookExtensionInterface;
 use Capell\Core\Data\Rendering\RenderHookContext;
+use Capell\Core\Data\UpgradeContext;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
@@ -35,11 +36,13 @@ use Capell\HtmlCache\Support\Cache\RefreshWorkerHeartbeat;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteExtensionRegistry;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteGenerator;
+use Capell\HtmlCache\Support\Upgrade\StoredPagesWaitForMaintenanceUpgradeTask;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Capell\Tests\Support\Concerns\UsesIsolatedMigrationDatabase;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
@@ -54,6 +57,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Symfony\Component\HttpFoundation\Response;
 
 require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
@@ -336,6 +340,255 @@ it('retires redirect responses as not applicable instead of exhausting the stale
         ->and($staleCachedUrl->isTerminal())->toBeTrue()
         ->and($staleCachedUrl->last_error)->toContain('Reason: redirect_url')
         ->and(ProcessStaleHtmlCacheAction::run(1)->attempted)->toBe(0);
+});
+
+it('drops the stored copy of a deleted page and lets the clear that an upgrade runs finish', function (): void {
+    Storage::fake('page_cache');
+    config()->set('capell-html-cache.enabled', true);
+
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    staleCacheOriginRoute('/deleted-page', fn (): mixed => response('This page is gone', Response::HTTP_GONE, ['Content-Type' => 'text/html']));
+    staleCacheOriginRoute('/kept-page', fn (): mixed => response('fresh kept page', 200, ['Content-Type' => 'text/html']));
+
+    $gone = staleCacheRowForCoverage($siteDomain, '/deleted-page', StaleCachedUrl::STATUS_PENDING);
+    $kept = staleCacheRowForCoverage($siteDomain, '/kept-page', StaleCachedUrl::STATUS_PENDING);
+    Storage::disk('page_cache')->put((string) $gone->cache_path, 'the page before it was deleted');
+    $tracked = CachedModelUrl::query()->create([
+        'url' => $gone->url,
+        'url_hash' => $gone->url_hash,
+        'path' => $gone->path,
+        'site_id' => $siteDomain->site_id,
+        'site_domain_id' => $siteDomain->getKey(),
+        'language_id' => $siteDomain->language_id,
+        'cacheable_type' => $page->getMorphClass(),
+        'cacheable_id' => $page->getKey(),
+        'cached_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $this->artisan('capell:html-cache:clear', ['--process' => true])->assertSuccessful();
+
+    expect($gone->refresh()->status)->toBe(StaleCachedUrl::STATUS_NOT_APPLICABLE)
+        ->and($gone->last_error)->toContain('410')
+        ->and(Storage::disk('page_cache')->exists((string) $gone->cache_path))->toBeFalse()
+        ->and(CachedModelUrl::query()->whereKey($tracked->getKey())->exists())->toBeFalse()
+        ->and($kept->refresh()->status)->toBe(StaleCachedUrl::STATUS_PROCESSED)
+        ->and(Storage::disk('page_cache')->get((string) $kept->cache_path))->toBe('fresh kept page');
+});
+
+it('takes an address that is closed to anonymous visitors out of the store and finishes the clear', function (int $status): void {
+    Storage::fake('page_cache');
+    config()->set('capell-html-cache.enabled', true);
+
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    staleCacheOriginRoute('/members', fn (): mixed => response('Please sign in', $status, ['Content-Type' => 'text/html', 'Location' => '/sign-in']));
+
+    $row = staleCacheRowForCoverage($siteDomain, '/members', StaleCachedUrl::STATUS_PENDING);
+    Storage::disk('page_cache')->put((string) $row->cache_path, 'the page before it was closed');
+    $tracked = CachedModelUrl::query()->create([
+        'url' => $row->url,
+        'url_hash' => $row->url_hash,
+        'path' => $row->path,
+        'site_id' => $siteDomain->site_id,
+        'site_domain_id' => $siteDomain->getKey(),
+        'language_id' => $siteDomain->language_id,
+        'cacheable_type' => $page->getMorphClass(),
+        'cacheable_id' => $page->getKey(),
+        'cached_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $this->artisan('capell:html-cache:clear', ['--process' => true])->assertSuccessful();
+
+    expect($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_NOT_APPLICABLE)
+        ->and($row->last_error)->toContain('Status: ' . $status)
+        ->and(Storage::disk('page_cache')->exists((string) $row->cache_path))->toBeFalse()
+        ->and(CachedModelUrl::query()->whereKey($tracked->getKey())->exists())->toBeFalse();
+})->with([302, 303, 307, 401, 403]);
+
+it('keeps the stored copies while the whole site is down and sends visitors away', function (): void {
+    Storage::fake('page_cache');
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    staleCacheOriginRoute('/about', fn (): mixed => response('Back soon', 302, ['Content-Type' => 'text/html', 'Location' => '/soon']));
+    $row = staleCacheRowForCoverage($siteDomain, '/about', StaleCachedUrl::STATUS_PENDING);
+    Storage::disk('page_cache')->put((string) $row->cache_path, 'about us');
+
+    $maintenance = Mockery::mock(MaintenanceMode::class);
+    $maintenance->shouldReceive('active')->andReturnTrue();
+    $maintenance->shouldReceive('data')->andReturn(['redirect' => '/soon']);
+    app()->instance(MaintenanceMode::class, $maintenance);
+
+    expect(ProcessStaleHtmlCacheAction::run(1)->failed)->toBe(1)
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_FAILED)
+        ->and(Storage::disk('page_cache')->get((string) $row->cache_path))->toBe('about us');
+});
+
+it('finishes an upgrade while the site is down, and never serves the old page after it is up again', function (): void {
+    Storage::fake('page_cache');
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    $down = true;
+    $visits = 0;
+    staleCacheOriginRoute('/about', function () use (&$visits): mixed {
+        $visits++;
+
+        return response('new about page', 200, ['Content-Type' => 'text/html']);
+    });
+    $row = staleCacheRowForCoverage($siteDomain, '/about', StaleCachedUrl::STATUS_PROCESSED);
+    Storage::disk('page_cache')->put((string) $row->cache_path, 'old about page');
+    CachedModelUrl::query()->create([
+        ...$row->only(['url', 'url_hash', 'path', 'site_id', 'site_domain_id', 'language_id']),
+        'cacheable_type' => $page->getMorphClass(),
+        'cacheable_id' => $page->getKey(),
+        'cached_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $maintenance = Mockery::mock(MaintenanceMode::class);
+    $maintenance->shouldReceive('active')->andReturnUsing(static function () use (&$down): bool {
+        return $down;
+    });
+    $maintenance->shouldReceive('deactivate')->once()->andReturnUsing(static function () use (&$down): void {
+        $down = false;
+    });
+    app()->instance(MaintenanceMode::class, $maintenance);
+    $message = __('capell-html-cache::cache.refresh_after_maintenance');
+
+    $this->artisan('capell:html-cache:clear', ['--process' => true])->expectsOutput($message)->assertSuccessful();
+
+    $context = new UpgradeContext([], [], []);
+    foreach (app()->tagged('capell.upgrade-tasks') as $task) {
+        if ($task instanceof StoredPagesWaitForMaintenanceUpgradeTask) {
+            expect($task->run($context))->toBeTrue();
+        }
+    }
+
+    expect($visits)->toBe(0)
+        ->and($context->takeNotes())->toBe([$message])
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_PENDING)
+        ->and(Storage::disk('page_cache')->get((string) $row->cache_path))->toBe('old about page');
+
+    // The same upgrade clears the caches at its end, which marks every page once more.
+    $this->artisan('capell:html-cache:clear')->assertSuccessful();
+    $this->artisan('up')->assertSuccessful();
+
+    expect(Storage::disk('page_cache')->exists((string) $row->cache_path))->toBeFalse()
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_PENDING);
+
+    $this->artisan('capell:html-cache:process-stale')->assertSuccessful();
+
+    expect($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_PROCESSED)
+        ->and(Storage::disk('page_cache')->get((string) $row->cache_path))->toBe('new about page');
+});
+
+it('marks every stored page as old in an upgrade, so pages of an earlier release are made again', function (): void {
+    // Catches: an upgrade from the admin, or without --force, that leaves wrong pages of an earlier release in place.
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    $row = staleCacheRowForCoverage($siteDomain, '/about', StaleCachedUrl::STATUS_PROCESSED);
+    CachedModelUrl::query()->create([
+        ...$row->only(['url', 'url_hash', 'path', 'site_id', 'site_domain_id', 'language_id']),
+        'cacheable_type' => $page->getMorphClass(),
+        'cacheable_id' => $page->getKey(),
+        'cached_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $task = resolve(StoredPagesWaitForMaintenanceUpgradeTask::class);
+
+    expect($task->run(new UpgradeContext([], [], [], dryRun: true)))->toBeTrue()
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_PROCESSED)
+        ->and($task->run(new UpgradeContext([], [], [])))->toBeTrue()
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_PENDING);
+});
+
+it('removes the old pages when clearing the cache has ended maintenance without php artisan up', function (): void {
+    Storage::fake('page_cache');
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    $row = staleCacheRowForCoverage($siteDomain, '/about', StaleCachedUrl::STATUS_PENDING);
+    $row->update(['reason' => StaleCachedUrl::REASON_MAINTENANCE]);
+    Storage::disk('page_cache')->put((string) $row->cache_path, 'old about page');
+    CachedModelUrl::query()->create([
+        ...$row->only(['url', 'url_hash', 'path', 'site_id', 'site_domain_id', 'language_id']),
+        'cacheable_type' => $page->getMorphClass(),
+        'cacheable_id' => $page->getKey(),
+        'cached_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $this->artisan('capell:html-cache:clear')->assertSuccessful();
+
+    expect(Storage::disk('page_cache')->exists((string) $row->cache_path))->toBeFalse()
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_PENDING);
+});
+
+it('still stops on a page that answers 503 while the site is up', function (): void {
+    Storage::fake('page_cache');
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    staleCacheOriginRoute('/busy', fn (): mixed => response('Busy', 503, ['Content-Type' => 'text/html']));
+    $row = staleCacheRowForCoverage($siteDomain, '/busy', StaleCachedUrl::STATUS_PENDING);
+    Storage::disk('page_cache')->put((string) $row->cache_path, 'busy page');
+    CachedModelUrl::query()->create([
+        ...$row->only(['url', 'url_hash', 'path', 'site_id', 'site_domain_id', 'language_id']),
+        'cacheable_type' => $page->getMorphClass(),
+        'cacheable_id' => $page->getKey(),
+        'cached_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $this->artisan('capell:html-cache:clear', ['--process' => true])
+        ->expectsOutputToContain('response status was 503')
+        ->assertFailed();
+
+    expect(Storage::disk('page_cache')->get((string) $row->cache_path))->toBe('busy page');
+});
+
+it('asks for a page without a language, so a site that sends visitors to theirs keeps its other pages', function (string $entry): void {
+    Storage::fake('page_cache');
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    staleCacheOriginRoute('/startseite', fn (Request $request): mixed => $request->headers->has('Accept-Language')
+        ? response('', 302, ['Location' => '/en/home'])
+        : response('frische Startseite', 200, ['Content-Type' => 'text/html']));
+    $row = staleCacheRowForCoverage($siteDomain, '/startseite', StaleCachedUrl::STATUS_PENDING);
+
+    if ($entry === 'static generation') {
+        $page->pageUrls()->delete();
+        config()->set('capell-html-cache.static_generation.internal_requests', true);
+        $registry = new StaticSiteExtensionRegistry;
+        $registry->register('language', static function (Site $site, SiteDomain $domain, Closure $visit) use ($row): void {
+            $visit($row->url);
+        });
+        app()->instance(StaticSiteExtensionRegistry::class, $registry);
+        new StaticSiteGenerator($siteDomain->site)->process();
+    } else {
+        expect(ProcessStaleHtmlCacheAction::run(1)->succeeded)->toBe(1);
+    }
+
+    expect(Storage::disk('page_cache')->get((string) $row->cache_path))->toBe('frische Startseite');
+})->with(['refresh', 'static generation']);
+
+it('names the address that stopped the clear and says what to do about it', function (): void {
+    Storage::fake('page_cache');
+    $siteDomain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    staleCacheOriginRoute('/broken-page', fn (): mixed => response('Server error', 500, ['Content-Type' => 'text/html']));
+    staleCacheRowForCoverage($siteDomain, '/broken-page', StaleCachedUrl::STATUS_PENDING);
+
+    $this->artisan('capell:html-cache:clear', ['--process' => true])
+        ->expectsOutputToContain('https://example.test/broken-page')
+        ->expectsOutput(__('capell-html-cache::cache.refresh_failed'))
+        ->assertFailed();
 });
 
 it('refreshes stale HTML through middleware with no configured Vary headers', function (): void {
@@ -1710,7 +1963,7 @@ it('keeps rejected refresh statuses retryable despite private or no-store direct
         expect($row->refresh()->attempts)->toBe(2, $row->path)
             ->and($row->status)->toBe(StaleCachedUrl::STATUS_FAILED);
     }
-})->with([302, 403, 404, 429, 500]);
+})->with([404, 429, 500]);
 
 it('retires successful non-cacheable responses and serves fresh origin output to the next anonymous request', function (array $headers, string $reason): void {
     Storage::fake('page_cache');
@@ -1839,20 +2092,23 @@ it('keeps status precedence and evicts every accepted retirement across refresh 
             return response('origin output', $status, ['Content-Type' => 'text/html', 'Cache-Control' => 'public', 'Location' => '/new-location']);
         });
         $permanent = in_array($status, [301, 308], true);
+        $retired = $permanent || in_array($status, [302, 303, 307], true);
         $refresh = static fn (): mixed => $queued ? RefreshOriginStaleCachedUrlAction::run($row->url) : ProcessStaleHtmlCacheAction::run(1);
-        if ($queued && ! $permanent) {
+        if ($queued && ! $retired) {
             expect($refresh)->toThrow(RuntimeException::class);
         } else {
             $refresh();
         }
 
-        expect($row->refresh()->status)->toBe($permanent ? StaleCachedUrl::STATUS_NOT_APPLICABLE : StaleCachedUrl::STATUS_FAILED, $scenario)
+        expect($row->refresh()->status)->toBe($retired ? StaleCachedUrl::STATUS_NOT_APPLICABLE : StaleCachedUrl::STATUS_FAILED, $scenario)
             ->and($row->attempts)->toBe(1)
-            ->and($row->isTerminal())->toBe($permanent)
-            ->and(Storage::disk('page_cache')->exists($cachePath))->toBe(! $permanent)
-            ->and(Storage::disk('page_cache')->exists($errorPath))->toBe(! $permanent);
+            ->and($row->isTerminal())->toBe($retired)
+            ->and(Storage::disk('page_cache')->exists($cachePath))->toBe(! $retired)
+            ->and(Storage::disk('page_cache')->exists($errorPath))->toBe(! $retired);
         if ($permanent) {
             expect($row->last_error)->toContain('Reason: redirect_url');
+        } elseif ($retired) {
+            expect($row->last_error)->toContain('Status: ' . $status);
         } else {
             expect($row->last_error)->toContain('response status was ' . $status);
         }
@@ -1864,6 +2120,34 @@ it('keeps status precedence and evicts every accepted retirement across refresh 
         $row->delete();
     }
 })->with(['queued' => true, 'process-stale' => false]);
+
+it('finishes the refresh of a further page of a list, which is tracked but never stored', function (string $body, int $status, array $headers): void {
+    // Bug caught: one blog with a second page of articles made every upgrade end as failed.
+    Storage::fake('page_cache');
+    $domain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($domain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    $row = staleCacheRowForCoverage($domain, '/articles/2', StaleCachedUrl::STATUS_PENDING);
+    $cachePath = $row->cache_path;
+    assert(is_string($cachePath));
+    Storage::disk('page_cache')->put($cachePath, 'an older copy');
+    staleCacheOriginRoute('/articles/2', function (Request $request) use ($body, $status, $headers): Response {
+        // What finding the page does with the number at the end of its address.
+        $request->query->set('pageQuery', 2);
+
+        return response('<html><body>' . $body . '</body></html>', $status, ['Content-Type' => 'text/html', 'Cache-Control' => 'public', ...$headers]);
+    });
+
+    $result = ProcessStaleHtmlCacheAction::run(1);
+
+    expect($result->failed)->toBe(0)
+        ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_NOT_APPLICABLE)
+        ->and(Storage::disk('page_cache')->exists($cachePath))->toBeFalse();
+})->with([
+    'a plain list' => ['Second page', 200, []],
+    'a list with a form that prints a token' => ['<form><input type="hidden" name="_token" value="visitor-token"></form>', 200, []],
+    'a list that now asks to sign in' => ['', 302, ['Location' => '/sign-in']],
+]);
 
 it('evicts all retired package artefacts before the next anonymous request on every generation path', function (string $path, bool $sensitive): void {
     Storage::fake('page_cache');
@@ -2083,6 +2367,37 @@ it('names the publication guard when the retried render is rejected again', func
         ->and($row->refresh()->status)->toBe(StaleCachedUrl::STATUS_FAILED)
         ->and($row->last_error)->toContain('the publication guard rejected the render twice');
 });
+
+it('waits for a clear that runs at the same moment, then makes the rejected pages again', function (bool $ends): void {
+    Storage::fake('page_cache');
+    Sleep::fake();
+    $domain = existingStaleCacheDomain();
+    $page = Page::factory()->recycle($domain->site)->withTranslations()->create();
+    bindHtmlCacheFrontendContext($page);
+    $url = $domain->root_url . '/raced';
+    CachedModelUrl::query()->create([
+        'url' => $url, 'url_hash' => CachedModelUrl::hashUrl($url), 'path' => '/raced', 'site_id' => $domain->site_id,
+        'site_domain_id' => $domain->getKey(), 'language_id' => $domain->language_id,
+        'cacheable_type' => $page->getMorphClass(), 'cacheable_id' => $page->getKey(), 'cached_at' => now(), 'last_seen_at' => now(),
+    ]);
+    $renders = 0;
+    staleCacheOriginRoute('/raced', function () use (&$renders, $ends): Response {
+        if (++$renders <= 2 || ! $ends) {
+            resolve(HtmlCachePublicationGuard::class)->invalidate(static fn (): bool => true);
+        }
+
+        return response('fresh raced page', 200, ['Content-Type' => 'text/html']);
+    });
+
+    $command = capell_artisan('capell:html-cache:clear', ['--process' => true])
+        ->expectsOutput(__('capell-html-cache::cache.refresh_waits', ['count' => 1, 'seconds' => 5]));
+    $ends
+        ? $command->assertSuccessful()->run()
+        : $command->expectsOutput(__('capell-html-cache::cache.refresh_rejected'))->expectsOutputToContain('/raced')->assertFailed()->run();
+
+    Sleep::assertSleptTimes($ends ? 1 : 3);
+    expect(StaleCachedUrl::query()->sole()->status)->toBe($ends ? StaleCachedUrl::STATUS_PROCESSED : StaleCachedUrl::STATUS_FAILED);
+})->with(['the clear ends' => true, 'the clear goes on' => false]);
 
 it('purges the edge for a url once its refresh replaces the copy a live-worker site-wide change kept', function (): void {
     Storage::fake('page_cache');

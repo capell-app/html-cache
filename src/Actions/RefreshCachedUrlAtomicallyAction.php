@@ -16,11 +16,13 @@ use Capell\HtmlCache\Exceptions\StaleCachedUrlNotApplicableException;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Models\StaleCachedUrl;
+use Capell\HtmlCache\Support\AccessGate\ActiveAccessGateAreaResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCacheFilesystem;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
+use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Closure;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
@@ -40,6 +42,9 @@ final class RefreshCachedUrlAtomicallyAction
 {
     use AsFake;
     use AsObject;
+
+    /** Stored pages were cleared twice while this one was made. It is worth another try once that is over. */
+    public const string REJECTED_BY_A_CLEAR = 'the publication guard rejected the render twice because the cache generation advanced during each render';
 
     public function handle(StaleCachedUrl $staleCachedUrl, bool $suppressInlineEdgePurge = false): void
     {
@@ -90,6 +95,7 @@ final class RefreshCachedUrlAtomicallyAction
 
             $this->assertStaleCachedUrlClaimIsCurrent($staleCachedUrl);
             $this->retireRejectedNotFound($request, $response, $staleCachedUrl, $suppressInlineEdgePurge);
+            $this->retireAddressWithoutStorablePage($request, $response, $staleCachedUrl, $suppressInlineEdgePurge);
 
             $retirementReason = RetireCachedUrlAction::run($request, $response, $staleCachedUrl, $suppressInlineEdgePurge)
                 ?? $this->retireUnguardedOriginResponse($request, $response, $staleCachedUrl, $suppressInlineEdgePurge);
@@ -120,10 +126,12 @@ final class RefreshCachedUrlAtomicallyAction
                 // A page that bakes a visitor's token into its HTML (a Livewire page) is refused by the
                 // shared cache on every render, yet its URL is still tracked and so is marked stale. With
                 // no stored copy there is nothing stale to regenerate; a stored copy still fails so it is
-                // never left serving.
-                if ($rejectionReason === HtmlCacheEligibilityReason::BakedSessionToken
-                    && ! $this->hasStoredCopy($staleCachedUrl)) {
-                    $this->evictUnstoredPageScope($request, $staleCachedUrl, $suppressInlineEdgePurge);
+                // never left serving. A page without the script its components need is never worth
+                // keeping, and neither is an older copy of it, so both go and visitors get it live.
+                if ($rejectionReason === HtmlCacheEligibilityReason::LivewireRuntimeMissing
+                    || ($rejectionReason === HtmlCacheEligibilityReason::BakedSessionToken
+                        && ! $this->hasStoredCopy($staleCachedUrl))) {
+                    $this->evictUnstoredPageScope($staleCachedUrl, $suppressInlineEdgePurge);
 
                     throw new StaleCachedUrlNotApplicableException($rejectionReason, $message);
                 }
@@ -170,7 +178,7 @@ final class RefreshCachedUrlAtomicallyAction
      * copies a vary header files under other keys, which the row's own paths do not name. A copy
      * left behind would keep serving, and a terminal row is no longer picked up by expiry.
      */
-    private function evictUnstoredPageScope(Request $request, StaleCachedUrl $staleCachedUrl, bool $suppressInlineEdgePurge): void
+    private function evictUnstoredPageScope(StaleCachedUrl $staleCachedUrl, bool $suppressInlineEdgePurge): void
     {
         resolve(RetireCachedUrlAction::class)->evict(
             $staleCachedUrl->url,
@@ -179,7 +187,8 @@ final class RefreshCachedUrlAtomicallyAction
             $staleCachedUrl->site_id,
             $staleCachedUrl->site_domain_id,
             $suppressInlineEdgePurge,
-            $request,
+            // An older copy stands under the address itself, without what finding the page added to the query.
+            $this->requestForStaleCachedUrl($staleCachedUrl),
             $this->underClaim($staleCachedUrl, sprintf('Unable to finish "%s" as not applicable; stale row claim is no longer current.', $staleCachedUrl->url)),
         );
     }
@@ -188,13 +197,7 @@ final class RefreshCachedUrlAtomicallyAction
     {
         $disk = Storage::disk('page_cache');
 
-        foreach ([$staleCachedUrl->cache_path, $staleCachedUrl->error_cache_path] as $cachePath) {
-            if (is_string($cachePath) && $cachePath !== '' && $disk->exists(HtmlCacheFilesystem::normalizeRelativePath($cachePath))) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any([$staleCachedUrl->cache_path, $staleCachedUrl->error_cache_path], fn (?string $cachePath): bool => is_string($cachePath) && $cachePath !== '' && $disk->exists(HtmlCacheFilesystem::normalizeRelativePath($cachePath)));
     }
 
     private function assertStoredCachePathsAreSafe(StaleCachedUrl $staleCachedUrl): void
@@ -222,6 +225,7 @@ final class RefreshCachedUrlAtomicallyAction
     {
         resolve(HtmlCachePublicationGuard::class)->capture($request);
         app()->instance('request', $request);
+        resolve(RetrievedModelStore::class)->startRender();
 
         $kernel = resolve(HttpKernel::class);
         $response = $kernel->handle($request);
@@ -286,6 +290,72 @@ final class RefreshCachedUrlAtomicallyAction
     }
 
     /**
+     * Every page a visitor is shown is tracked, stored or not. When an anonymous visitor gets
+     * no page that may be stored, failing the row would fail every later refresh, and with it
+     * every upgrade. A copy from before must not go on serving what the address now keeps back,
+     * so copy and tracking both go. The next visit that may be stored brings the address back.
+     *
+     * While the whole site is down the answer says nothing about the page, so its copy stays.
+     */
+    private function retireAddressWithoutStorablePage(Request $request, Response $response, StaleCachedUrl $staleCachedUrl, bool $suppressInlineEdgePurge): void
+    {
+        $reason = $this->reasonToKeepNoCopy($request, $response);
+
+        if (! $reason instanceof HtmlCacheEligibilityReason
+            || config('capell-html-cache.enabled', true) !== true
+            || config('capell-html-cache.write_enabled', true) !== true
+            || app()->isDownForMaintenance()) {
+            return;
+        }
+
+        $this->evictUnstoredPageScope(
+            $staleCachedUrl,
+            $suppressInlineEdgePurge || $request->attributes->get(HtmlCacheMiddleware::SUPPRESS_INLINE_EDGE_PURGE_ATTRIBUTE) === true,
+        );
+
+        throw new StaleCachedUrlNotApplicableException($reason, sprintf(
+            'Removed "%s" from the stored pages; an anonymous visitor gets no page there that may be stored. Status: %d. Reason: %s.',
+            $staleCachedUrl->url,
+            $response->getStatusCode(),
+            $reason->value,
+        ));
+    }
+
+    private function reasonToKeepNoCopy(Request $request, Response $response): ?HtmlCacheEligibilityReason
+    {
+        // Deleted, closed, or sent elsewhere: to a gate, a sign-in page or another address.
+        if (in_array($response->getStatusCode(), [
+            Response::HTTP_FOUND,
+            Response::HTTP_SEE_OTHER,
+            Response::HTTP_TEMPORARY_REDIRECT,
+            Response::HTTP_UNAUTHORIZED,
+            Response::HTTP_FORBIDDEN,
+            Response::HTTP_GONE,
+        ], true)) {
+            return HtmlCacheEligibilityReason::UncacheableResponseStatus;
+        }
+
+        $report = $request->attributes->get(HtmlCacheMiddleware::ELIGIBILITY_REPORT_ATTRIBUTE);
+
+        // No page of a site is stored while one of its gates is still to open or close.
+        if ($report instanceof HtmlCacheEligibilityReportData && $report->hasReason(HtmlCacheEligibilityReason::PublicReadTimeBounded)) {
+            return HtmlCacheEligibilityReason::PublicReadTimeBounded;
+        }
+
+        // This address asks for nothing: that was checked before the page was made. Finding a further page of a list
+        // (/blog/2) puts its number into the query, and such a page is never stored. The request itself is asked: a page
+        // turned away for a token in its HTML has no report.
+        if ($request->query->count() > 0 && ! StatelessPaginationRequest::isCacheableVariant($request)) {
+            return HtmlCacheEligibilityReason::QueryStringPresent;
+        }
+
+        // Nor while the default access area is active: the middleware then passes every page by.
+        return $response->getStatusCode() === Response::HTTP_OK && resolve(ActiveAccessGateAreaResolver::class)->hasActiveArea()
+            ? HtmlCacheEligibilityReason::ExplicitCacheBypass
+            : null;
+    }
+
+    /**
      * A route outside the cache middleware records no origin decision, so its
      * headers are provably the origin's own. Build the decision here and evict
      * through the single retirement path when it declares a lasting policy; the
@@ -346,6 +416,8 @@ final class RefreshCachedUrlAtomicallyAction
             'SERVER_PORT' => $port,
             'HTTPS' => $scheme === 'https' ? 'on' : 'off',
         ]);
+        // Symfony fills in English, and a site that sends visitors to their language would redirect every other page.
+        $request->headers->remove('Accept-Language');
         $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, true);
         $request->attributes->set(HtmlCacheMiddleware::STALE_CACHE_ID_ATTRIBUTE, $staleCachedUrl->getKey());
         $request->attributes->set(HtmlCacheMiddleware::STALE_CACHE_CLAIM_TOKEN_ATTRIBUTE, $staleCachedUrl->claim_token);
@@ -388,7 +460,7 @@ final class RefreshCachedUrlAtomicallyAction
             }
 
             if ($request->attributes->get(HtmlCachePublicationGuard::REJECTED_ATTRIBUTE) === true) {
-                throw new RuntimeException(sprintf('Unable to refresh stale HTML cache for "%s"; the publication guard rejected the render twice because the cache generation advanced during each render; response status was %d.', $staleCachedUrl->url, $response->getStatusCode()));
+                throw new RuntimeException(sprintf('Unable to refresh stale HTML cache for "%s"; ' . self::REJECTED_BY_A_CLEAR . '; response status was %d.', $staleCachedUrl->url, $response->getStatusCode()));
             }
 
             throw new RuntimeException(sprintf('Unable to refresh stale HTML cache for "%s"; origin rendering or cache publication was rejected without a terminal cache policy change; response status was %d.', $staleCachedUrl->url, $response->getStatusCode()));

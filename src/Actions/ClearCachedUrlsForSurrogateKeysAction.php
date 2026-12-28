@@ -8,67 +8,299 @@ use Capell\Core\Models\Page;
 use Capell\Core\Models\SiteDomain;
 use Capell\Frontend\Support\Cache\SurrogateKeyNormalizer;
 use Capell\HtmlCache\Data\EdgeCachePurgeData;
+use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
+use Carbon\CarbonImmutable;
+use Closure;
+use Generator;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsJob;
 use Lorisleiva\Actions\Concerns\AsObject;
+use Lorisleiva\Actions\Decorators\JobDecorator;
+use Throwable;
 
 /**
+ * Clears each address of a site once, however many records its page shows. The
+ * site is fenced once, before anything is deleted: a page made from then on
+ * read the new content, so it is stored while the rest is still being cleared.
+ *
+ * A queued clear works for less than a minute, then queues the rest behind the
+ * jobs that wait already, so a large site does not hold up a visitor's mail.
+ *
  * @method static int run(array<int, string> $surrogateKeys)
  */
-final class ClearCachedUrlsForSurrogateKeysAction
+final class ClearCachedUrlsForSurrogateKeysAction implements ShouldBeUnique
 {
     use AsFake;
     use AsJob;
     use AsObject;
 
+    /** Well inside a worker's default timeout (60 seconds) and a queue's default retry_after (90 seconds). */
+    public const int SECONDS_PER_JOB = 40;
+
+    private const int ADDRESSES_PER_BATCH = 200;
+
     public bool $jobDeleteWhenMissingModels = true;
 
     /**
-     * A site key clears every cached URL and file of the site in one job. The
-     * worker's default timeout (120 seconds on capell.app) killed large sites
-     * part-way, and every retry started the walk again. Work already done
-     * persists (cleared rows and files are gone), so a run that has the time
-     * finishes. The queue connection's retry_after must stay above this.
+     * A clear stops by itself long before this. It only bounds one that hangs,
+     * and must stay below the queue connection's retry_after on a host that
+     * raised it.
      */
     public int $jobTimeout = 900;
+
+    /** What an attempt cleared stays cleared, so the next one only does the rest. */
+    public int $jobTries = 3;
+
+    /** @var list<int> */
+    public array $jobBackoff = [5, 30];
+
+    /** The lock is released when the clear starts, so this only matters when a waiting job is lost. */
+    public int $jobUniqueFor = 600;
+
+    /**
+     * Queues the clear once the change is saved. Each site has a clear of its
+     * own, and one that still waits covers this change as well: it reads
+     * nothing before it starts. Taken before the save, the lock could belong to
+     * a clear that runs while this change is still invisible to it.
+     *
+     * @param  array<int, string>  $surrogateKeys
+     */
+    public static function queue(array $surrogateKeys): void
+    {
+        $isSiteKey = static fn (string $key): bool => preg_match('/^site-\d+$/', $key) === 1;
+        $siteKeys = array_values(array_unique(array_filter($surrogateKeys, $isSiteKey)));
+        $otherKeys = array_values(array_unique(array_filter($surrogateKeys, static fn (string $key): bool => ! $isSiteKey($key))));
+
+        // The pages that were named go first: one of them may no longer be public.
+        $clears = [...($otherKeys === [] ? [] : [$otherKeys]), ...array_map(static fn (string $key): array => [$key], $siteKeys)];
+
+        DB::afterCommit(static function () use ($clears): void {
+            foreach ($clears as $keys) {
+                self::queueJob($keys);
+            }
+        });
+    }
+
+    /**
+     * @param  array<int, string>  $surrogateKeys
+     */
+    public function asJob(JobDecorator $job, array $surrogateKeys, int $afterId = 0, ?int $untilId = null): void
+    {
+        // Released before anything is read, so a change saved from here on queues a clear of its own.
+        self::releaseUniqueLock($job);
+
+        $this->clear($surrogateKeys, $afterId, $untilId, CarbonImmutable::now()->addSeconds(self::SECONDS_PER_JOB));
+    }
+
+    /**
+     * @param  array<int, string>  $surrogateKeys
+     */
+    public function getJobUniqueId(array $surrogateKeys, int $afterId = 0, ?int $untilId = null): string
+    {
+        $keys = array_values(array_unique($surrogateKeys));
+        sort($keys);
+
+        return hash('sha256', json_encode([$keys, $afterId, $untilId], JSON_THROW_ON_ERROR));
+    }
 
     /**
      * @param  array<int, string>  $surrogateKeys
      */
     public function handle(array $surrogateKeys): int
     {
+        return $this->clear($surrogateKeys);
+    }
+
+    /**
+     * @param  array<int, string>  $surrogateKeys
+     */
+    private static function queueJob(array $surrogateKeys, int $afterId = 0, ?int $untilId = null): void
+    {
+        try {
+            self::dispatch($surrogateKeys, $afterId, $untilId);
+        } catch (Throwable $throwable) {
+            // The queue refused the job, so nothing waits: the next change must be able to queue one.
+            self::releaseUniqueLock(self::makeJob($surrogateKeys, $afterId, $untilId));
+
+            throw $throwable;
+        }
+    }
+
+    private static function releaseUniqueLock(JobDecorator $job): void
+    {
+        try {
+            new UniqueLock(resolve(Repository::class))->release($job);
+        } catch (Throwable) {
+            // An unreachable lock store must not cost the clear itself; the lock expires on its own.
+        }
+    }
+
+    /**
+     * An address that cannot be cleared does not keep the others: they are
+     * cleared, and then the first failure is thrown.
+     *
+     * @param  array<int, string>  $surrogateKeys
+     * @param  int  $afterId  the index row this clear got to
+     * @param  int|null  $untilId  the newest index row when the site was fenced; a page noted later is fresh. Null until then
+     */
+    private function clear(array $surrogateKeys, int $afterId = 0, ?int $untilId = null, ?CarbonImmutable $deadline = null): int
+    {
         $cleared = 0;
+        $failure = null;
         $resolver = resolve(ResolveCachedUrlsForSurrogateKeysAction::class);
-        if ($resolver->siteIds($surrogateKeys) !== []) {
-            // A render may hold a token before either its directory or index
-            // exists. Fence it even when there are no artefacts to discover.
-            resolve(HtmlCachePublicationGuard::class)->invalidate(static fn (): null => null);
-        }
+        $siteIds = $resolver->siteIds($surrogateKeys);
+        $isOverdue = static fn (): bool => $deadline instanceof CarbonImmutable && CarbonImmutable::now()->greaterThanOrEqualTo($deadline);
 
-        $pageMorphClass = (new Page)->getMorphClass();
+        if ($untilId === null) {
+            if ($siteIds !== []) {
+                // A render may hold a token before either its directory or index
+                // exists. Fence it even when there are no artefacts to discover.
+                resolve(HtmlCachePublicationGuard::class)->invalidate(static fn (): null => null);
+            }
 
-        foreach ($resolver->pageIds($surrogateKeys) as $pageId) {
-            $cleared += ClearCachedUrlsForModelAction::run($pageMorphClass, $pageId);
-        }
+            $untilId = $this->newestRowId($siteIds);
+            $pageMorphClass = (new Page)->getMorphClass();
 
-        $cachedUrls = $resolver->siteCachedUrls($surrogateKeys);
+            $pageIds = $resolver->pageIds($surrogateKeys);
+            $surrogateKeys = array_values(array_filter($surrogateKeys, static fn (string $key): bool => preg_match('/^page-\d+$/', $key) !== 1));
 
-        foreach ($cachedUrls as $cachedUrl) {
-            if (ClearCachedUrlAction::run($cachedUrl, allPorts: true)) {
-                $cleared++;
+            foreach ($pageIds as $index => $pageId) {
+                $cleared += $this->attempt(static fn (): int => ClearCachedUrlsForModelAction::run($pageMorphClass, $pageId), $failure);
+                $left = [...array_map(static fn (int $id): string => 'page-' . $id, array_slice($pageIds, $index + 1)), ...$surrogateKeys];
+
+                if ($left !== [] && $isOverdue()) {
+                    self::queueJob($left);
+
+                    return $this->finish($cleared, $failure);
+                }
             }
         }
 
+        foreach (array_chunk($this->addressRowIds($siteIds, $afterId, $untilId), self::ADDRESSES_PER_BATCH) as $rowIds) {
+            $cleared += PurgeEdgeCacheAction::batch(function () use ($rowIds, $isOverdue, &$afterId, &$failure): int {
+                $clearedInBatch = 0;
+
+                foreach (CachedModelUrl::query()->whereKey($rowIds)->orderBy('id')->get() as $cachedUrl) {
+                    $clearedInBatch += $this->attempt(static fn (): int => (int) ClearCachedUrlAction::run($cachedUrl, allPorts: true, prefenced: true), $failure);
+                    $afterId = $cachedUrl->id;
+
+                    if ($isOverdue()) {
+                        break;
+                    }
+                }
+
+                return $clearedInBatch;
+            });
+
+            if ($isOverdue()) {
+                self::queueJob($surrogateKeys, $afterId, $untilId);
+
+                return $this->finish($cleared, $failure);
+            }
+        }
+
+        $sweptBefore = $cleared;
+
+        foreach ($this->sweepUnindexedPages($siteIds, $failure) as $clearedPages) {
+            $cleared += $clearedPages;
+
+            // A sweep that removes nothing would be the same again, so it runs to its end.
+            if ($cleared > $sweptBefore && $isOverdue()) {
+                self::queueJob($surrogateKeys, $untilId, $untilId);
+
+                return $this->finish($cleared, $failure);
+            }
+        }
+
+        $this->purgeSiteWideEdgeTags($surrogateKeys);
+
+        return $this->finish($cleared, $failure);
+    }
+
+    private function finish(int $cleared, ?Throwable $failure): int
+    {
+        if ($failure instanceof Throwable) {
+            throw $failure;
+        }
+
+        return $cleared;
+    }
+
+    /**
+     * @param  Closure(): int  $clear
+     */
+    private function attempt(Closure $clear, ?Throwable &$failure): int
+    {
+        try {
+            return $clear();
+        } catch (Throwable $throwable) {
+            if ($failure instanceof Throwable) {
+                report($throwable);
+            }
+
+            $failure ??= $throwable;
+
+            return 0;
+        }
+    }
+
+    /**
+     * @param  list<int>  $siteIds
+     */
+    private function newestRowId(array $siteIds): int
+    {
+        $newest = $siteIds === [] ? null : CachedModelUrl::query()->whereIn('site_id', $siteIds)->max('id');
+
+        return is_numeric($newest) ? (int) $newest : 0;
+    }
+
+    /**
+     * One index row for each address, the oldest. The others go with it.
+     *
+     * @param  list<int>  $siteIds
+     * @return list<int>
+     */
+    private function addressRowIds(array $siteIds, int $afterId, int $untilId): array
+    {
+        if ($siteIds === [] || $afterId >= $untilId) {
+            return [];
+        }
+
+        return array_values(CachedModelUrl::query()
+            ->toBase()
+            ->selectRaw('min(id) as address_row_id')
+            ->whereIn('site_id', $siteIds)
+            ->groupBy('url_hash', 'site_id', 'site_domain_id')
+            ->havingRaw('min(id) > ? and min(id) <= ?', [$afterId, $untilId])
+            ->orderBy('address_row_id')
+            ->pluck('address_row_id')
+            ->map(static fn (mixed $id): int => is_numeric($id) ? (int) $id : 0)
+            ->all());
+    }
+
+    /**
+     * Pages without model dependencies never enter the URL index, and a page
+     * stored just before the fence may not be in it yet.
+     *
+     * @param  list<int>  $siteIds
+     * @return Generator<int, int> the pages cleared by each step
+     */
+    private function sweepUnindexedPages(array $siteIds, ?Throwable &$failure): Generator
+    {
         $store = resolve(HtmlCacheStore::class);
         $paths = resolve(HtmlCachePathResolver::class);
         // Wildcard mappings have no concrete root. Their indexed request URLs
         // were cleared above; never invent an origin for unindexed port copies.
         $domains = SiteDomain::query()->withTrashed()
-            ->whereIn('site_id', $resolver->siteIds($surrogateKeys))
+            ->whereIn('site_id', $siteIds)
             ->whereNotNull('scheme')
             ->whereNotNull('domain')
             ->get();
@@ -77,8 +309,7 @@ final class ClearCachedUrlsForSurrogateKeysAction
                 continue;
             }
 
-            // Pages without model dependencies never enter the URL index.
-            $cleared += $this->clearUnindexedStandardPages($domain, $store, $paths);
+            yield from $this->clearUnindexedStandardPages($domain, $store, $paths, $failure);
 
             foreach ($store->portDirectories($paths->directoryForSiteDomain($domain)) as $directory) {
                 if (preg_match('/^~port-(\d+)\//', $directory, $matches) !== 1
@@ -89,14 +320,11 @@ final class ClearCachedUrlsForSurrogateKeysAction
                 $files = $store->allFiles($directory);
                 if ($files !== []) {
                     $store->deleteDirectory($directory);
-                    $cleared += count(array_filter($files, static fn (string $file): bool => str_ends_with($file, '.html')));
+
+                    yield count(array_filter($files, static fn (string $file): bool => str_ends_with($file, '.html')));
                 }
             }
         }
-
-        $this->purgeSiteWideEdgeTags($surrogateKeys);
-
-        return $cleared;
     }
 
     /**
@@ -118,11 +346,14 @@ final class ClearCachedUrlsForSurrogateKeysAction
         }
     }
 
-    private function clearUnindexedStandardPages(SiteDomain $domain, HtmlCacheStore $store, HtmlCachePathResolver $paths): int
+    /**
+     * @return Generator<int, int>
+     */
+    private function clearUnindexedStandardPages(SiteDomain $domain, HtmlCacheStore $store, HtmlCachePathResolver $paths, ?Throwable &$failure): Generator
     {
         $origin = Request::create($domain->root_url);
         if ($paths->nonStandardPortForRequest($origin) !== null) {
-            return 0;
+            return;
         }
 
         $root = $paths->rootForRequest($origin, $domain);
@@ -146,7 +377,6 @@ final class ClearCachedUrlsForSurrogateKeysAction
         }
         uksort($mounts, static fn (string $left, string $right): int => strlen($right) <=> strlen($left));
 
-        $cleared = 0;
         // One instance for the whole sweep: it loads the host's domains and index once.
         $canClear = CanClearHtmlCachePortCopyAction::make();
 
@@ -173,14 +403,10 @@ final class ClearCachedUrlsForSurrogateKeysAction
             $path = implode('/', array_map(rawurlencode(...), explode('/', $pagePath)));
             $request = Request::create($origin->getSchemeAndHttpHost() . '/' . $path);
             // A nested mount can belong to another site on the same origin.
-            if ($canClear->handle($request, $domain)
-                && $store->deletePage($file, $root)
-                && str_ends_with($file, '.html')) {
-                $cleared++;
+            if ($canClear->handle($request, $domain)) {
+                yield $this->attempt(static fn (): int => (int) ($store->deletePage($file, $root, prefenced: true) && str_ends_with($file, '.html')), $failure);
             }
         }
-
-        return $cleared;
     }
 
     private function isHomepageArtefact(string $file, string $homepage): bool

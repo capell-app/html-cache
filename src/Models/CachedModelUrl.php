@@ -8,7 +8,9 @@ use Capell\Core\Concerns\HasCapellTable;
 use Capell\Core\Models\Language;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
+use Capell\HtmlCache\Support\MorphToInstalledType;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -114,6 +116,24 @@ final class CachedModelUrl extends Model
     public function siteDomain(): BelongsTo
     {
         return $this->belongsTo(SiteDomain::class);
+    }
+
+    /**
+     * @template TRelatedModel of Model
+     * @template TDeclaringModel of Model
+     *
+     * @param  Builder<TRelatedModel>  $query
+     * @param  TDeclaringModel  $parent
+     * @param  string  $foreignKey
+     * @param  string|null  $ownerKey
+     * @param  string  $type
+     * @param  string  $relation
+     * @return MorphToInstalledType<TRelatedModel, TDeclaringModel>
+     */
+    #[Override]
+    protected function newMorphTo(Builder $query, Model $parent, $foreignKey, $ownerKey, $type, $relation): MorphToInstalledType
+    {
+        return new MorphToInstalledType($query, $parent, $foreignKey, $ownerKey, $type, $relation);
     }
 
     /** @return array<string, string> */

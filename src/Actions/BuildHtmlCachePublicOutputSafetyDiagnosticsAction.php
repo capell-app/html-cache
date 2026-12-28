@@ -45,8 +45,9 @@ final class BuildHtmlCachePublicOutputSafetyDiagnosticsAction
         $checks = [];
 
         if ($inspection['truncated']) {
+            // The sample size is not a fault. An unsafe file inside it is still red below.
             $checks[] = new DiagnosticCheckData(
-                status: 'amber',
+                status: 'note',
                 label: (string) __('capell-html-cache::admin.cached_public_html_safety'),
                 detail: (string) __('capell-html-cache::admin.cached_html_inspection_limited', [
                     'inspected' => $inspection['inspected'],

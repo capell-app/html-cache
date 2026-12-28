@@ -248,8 +248,10 @@ return [
     'anonymous_session_cookie' => [
         /*
         | Anonymous session cookies may use shared cache reads only on shells
-        | that the consuming application has proved state-free. private_paths
-        | also keep signed-in visitors on a private render.
+        | that the consuming application has proved state-free. A package can
+        | declare one of its page types state-free itself, whatever its address
+        | (AnonymousSessionPages); the Sitemap page is one. private_paths win
+        | over both, and also keep signed-in visitors on a private render.
         */
         'shared_paths' => [],
         'private_paths' => [],

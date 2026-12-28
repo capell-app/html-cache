@@ -5,8 +5,8 @@
     "license": "MIT",
     "require": {
         "php": "^8.4",
-        "capell-app/admin": "^1.0.92",
-        "capell-app/core": "^1.0.92",
+        "capell-app/admin": "^1.0.100",
+        "capell-app/core": "^1.0.100",
         "capell-app/discovery-foundation": "^1.0",
         "capell-app/frontend": "^1.0.81",
         "laravel/framework": "^12.41.1|^13.0",

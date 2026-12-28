@@ -32,9 +32,11 @@ use Capell\HtmlCache\Data\HtmlCacheOriginDecisionData;
 use Capell\HtmlCache\Enums\HtmlCacheEligibilityReason;
 use Capell\HtmlCache\Enums\HtmlCacheRenderLockStatus;
 use Capell\HtmlCache\Support\AccessGate\ActiveAccessGateAreaResolver;
+use Capell\HtmlCache\Support\Cache\AnonymousSessionPages;
 use Capell\HtmlCache\Support\Cache\CacheableResponseCookieStripper;
 use Capell\HtmlCache\Support\Cache\ConfiguredHtmlCacheBypassRules;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
+use Capell\HtmlCache\Support\Cache\LivewireRuntimeInspector;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\PrivateRoutes\PrivateApplicationRoute;
 use Capell\HtmlCache\Support\Cache\PublicResponseCachePolicy;
@@ -42,6 +44,8 @@ use Capell\HtmlCache\Support\Cache\SignedInVisitor;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
 use Capell\HtmlCache\Support\Cache\UserSetDuringRequest;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
+use Carbon\CarbonImmutable;
 use Closure;
 use Exception;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -90,12 +94,20 @@ final class HtmlCacheMiddleware
     /** Shared-cache directives that CDNs honour ahead of Cache-Control. */
     private const array EDGE_CACHE_HEADERS = ['CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control', 'Surrogate-Control'];
 
+    /** Access Gate's mark on a request for a page behind a gate, whatever let the visitor through. */
+    private const string ACCESS_GATE_ATTRIBUTE = 'access_gate.protected';
+
     private const string RENDER_BUDGET_EXHAUSTED_ATTRIBUTE = 'capell.html_cache.render_budget_exhausted';
 
     private const string INCOMING_SESSION_COOKIE_ATTRIBUTE = 'capell.html_cache.incoming_session_cookie';
 
     public function handle(Request $request, Closure $next): Response
     {
+        // Nothing renews a stored page while the extension is off, so none is served or written.
+        if (StoredPagesSwitch::extensionIsOff()) {
+            return $next($request);
+        }
+
         $renderMilliseconds = null;
         $render = static function (Request $request) use ($next, &$renderMilliseconds): Response {
             $startedAt = hrtime(true);
@@ -140,9 +152,10 @@ final class HtmlCacheMiddleware
 
         $response = $this->resolveResponse($request, $next);
 
-        // Core can also mark output a route renders. Every branch, including disabled
-        // caching and custom bypasses, must leave it out of shared caches.
-        if (PrivateFrontendResponse::isMarked($request, $response)) {
+        // Core can also mark output a route renders, and the gate before a page marks it once the
+        // page is known. Every branch, including disabled caching and custom bypasses, must leave
+        // it out of shared caches.
+        if (PrivateFrontendResponse::isMarked($request, $response) || $this->isMarkedByAccessGate($request)) {
             return $this->privateNoStore($response, $request);
         }
 
@@ -187,7 +200,7 @@ final class HtmlCacheMiddleware
         }
 
         if (config('capell-html-cache.enabled', true) !== true) {
-            // Disablement preserves stored artefacts; explicit clears still derive their keys.
+            // RemoveLeftoverStoredCopiesAction removes what is stored; explicit clears still derive their keys.
             if ($request->attributes->get(self::SYNTHETIC_RENDER_ATTRIBUTE) === true) {
                 return $next($request);
             }
@@ -258,7 +271,13 @@ final class HtmlCacheMiddleware
         if ($this->isSignedInVisitor($request)) {
             // A signed-in visitor reads the shared copy but never writes it: only an anonymous
             // render may become the copy every visitor is served.
-            return $this->renderSignedInMissPrivately($request, $next);
+            return $this->renderVisitorMissPrivately($request, $next);
+        }
+
+        if ($this->hasIncomingSessionCookie($request) && resolve(AnonymousSessionPages::class)->matches($request)) {
+            // The layout around a declared page may still print this session's token, basket or last
+            // address, so its visitor reads the shared copy but never writes it.
+            return $this->renderVisitorMissPrivately($request, $next);
         }
 
         if (! $forceCacheReadBypass && ! $request->isMethod('HEAD') && $this->shouldCoalesce($request)) {
@@ -399,7 +418,9 @@ final class HtmlCacheMiddleware
             return $this->privateNoStore($response, $request);
         }
 
-        if ($cacheable) {
+        $publicUntil = $cacheable ? null : $this->publicUntil($request);
+
+        if ($cacheable || $publicUntil instanceof CarbonImmutable) {
             $this->stripConfiguredCookies($response);
         }
 
@@ -407,7 +428,22 @@ final class HtmlCacheMiddleware
             $request,
             $response,
             forcePublic: $cacheable && ! $this->hasFragmentCacheData($request),
+            publicUntil: $publicUntil,
         );
+    }
+
+    /**
+     * When the copies of a page that could be stored but for a scheduled change of the
+     * public-read rules have to be gone. A file on disk has no end of its own, a copy in a
+     * browser or shared cache has. Null for a page that is kept out for any other reason.
+     */
+    private function publicUntil(Request $request): ?CarbonImmutable
+    {
+        if ($this->eligibilityReport($request)->reasons !== [HtmlCacheEligibilityReason::PublicReadTimeBounded]) {
+            return null;
+        }
+
+        return resolve(HtmlCachePublicationGuard::class)->publicUntil($request);
     }
 
     private function cachedResponseAfterWaiting(PageCache $pageCache, Request $request): ?Response
@@ -462,8 +498,13 @@ final class HtmlCacheMiddleware
                 return $this->rejectSharedHtml($request, HtmlCacheEligibilityReason::BakedSessionTokenInspectorUnavailable);
             }
 
-            return $inspector->containsBakedCsrfToken($content)
-                && $this->rejectSharedHtml($request, HtmlCacheEligibilityReason::BakedSessionToken);
+            if ($inspector->containsBakedCsrfToken($content)) {
+                return $this->rejectSharedHtml($request, HtmlCacheEligibilityReason::BakedSessionToken);
+            }
+
+            // Livewire will still add its script to this response, but with this visitor's token in it.
+            return LivewireRuntimeInspector::isMissingFrom($content)
+                && $this->rejectSharedHtml($request, HtmlCacheEligibilityReason::LivewireRuntimeMissing);
         } catch (Throwable) {
             return $this->rejectSharedHtml($request, HtmlCacheEligibilityReason::UnsafePublicOutput);
         }
@@ -512,7 +553,7 @@ final class HtmlCacheMiddleware
 
     private function shouldBypassForAccessGate(Request $request): bool
     {
-        if ($request->attributes->get('access_gate.protected') === true) {
+        if ($this->isMarkedByAccessGate($request)) {
             return true;
         }
 
@@ -521,6 +562,11 @@ final class HtmlCacheMiddleware
         }
 
         return resolve(ActiveAccessGateAreaResolver::class)->hasActiveArea();
+    }
+
+    private function isMarkedByAccessGate(Request $request): bool
+    {
+        return $request->attributes->get(self::ACCESS_GATE_ATTRIBUTE) === true;
     }
 
     private function shouldBypassHttpCache(Request $request, Response $response): bool
@@ -562,19 +608,40 @@ final class HtmlCacheMiddleware
             return true;
         }
 
-        if ($this->isSignedInVisitor($request)) {
-            if ($this->signedInVisitorRequiresPrivateRender($request)) {
-                return true;
-            }
-        } elseif ($this->sessionCookieRequiresPrivateResponse($request)) {
+        if ($request->query->has('signature') || $request->headers->has('Authorization')) {
             return true;
         }
 
-        if ($request->query->has('signature')) {
-            return true;
+        // Last, because it may look the page up.
+        return $this->isSignedInVisitor($request)
+            ? $this->signedInVisitorRequiresPrivateRender($request)
+            : $this->sessionCookieRequiresPrivateResponse($request) && ! $this->sessionVisitorMayReadStoredCopy($request);
+    }
+
+    /**
+     * A signed-out visitor with a session may be served the stored copy of a declared page. This only
+     * decides the read: anything rendered for them stays private (sessionCookieRequiresPrivateResponse).
+     */
+    private function sessionVisitorMayReadStoredCopy(Request $request): bool
+    {
+        if (! $request->hasSession() || SignedInVisitor::detect($request) || $this->isPrivateSessionPath($request)) {
+            return false;
         }
 
-        return $request->headers->has('Authorization');
+        $pageCache = resolve(PageCache::class);
+
+        // A flashed message, validation error or old form input shows only in a fresh render. The
+        // page lookup comes last: without a stored copy to serve, there is nothing to look up.
+        return ! $pageCache->sessionHasUserState($request)
+            && $pageCache->hasStoredCopy($request)
+            && resolve(AnonymousSessionPages::class)->matches($request);
+    }
+
+    private function isPrivateSessionPath(Request $request): bool
+    {
+        $privatePaths = config('capell-html-cache.anonymous_session_cookie.private_paths', []);
+
+        return is_array($privatePaths) && $privatePaths !== [] && $request->is(...$privatePaths);
     }
 
     private function isSignedInVisitor(Request $request): bool
@@ -595,9 +662,7 @@ final class HtmlCacheMiddleware
         }
 
         // Paths the application declared hold per-session state.
-        $privatePaths = config('capell-html-cache.anonymous_session_cookie.private_paths', []);
-
-        if (is_array($privatePaths) && $privatePaths !== [] && $request->is(...$privatePaths)) {
+        if ($this->isPrivateSessionPath($request)) {
             return true;
         }
 
@@ -617,9 +682,9 @@ final class HtmlCacheMiddleware
         return $session->get('_flash.old', []) !== [] || $session->get('_flash.new', []) !== [];
     }
 
-    private function renderSignedInMissPrivately(Request $request, Closure $next): Response
+    private function renderVisitorMissPrivately(Request $request, Closure $next): Response
     {
-        // No render lock, uncacheable marker or retirement: a signed-in render says nothing
+        // No render lock, uncacheable marker or retirement: one visitor's render says nothing
         // about the anonymous copy, and must not hold up or evict it.
         $response = $next($request);
         $request->attributes->set(
@@ -667,6 +732,18 @@ final class HtmlCacheMiddleware
         // Visitor-specific output never becomes a shared artefact. Only the request marker is
         // checked here: an origin no-store header still takes the retirement path below.
         if ($request->attributes->get(PrivateFrontendResponse::ATTRIBUTE) === true) {
+            return false;
+        }
+
+        // The gate is asked while the page is made, after the cache was read. Its page is never
+        // stored, and a copy from before is taken away: a refresh could only fail on it for good.
+        if ($this->isMarkedByAccessGate($request)) {
+            $request->attributes->set(self::ORIGIN_DECISION_ATTRIBUTE, new HtmlCacheOriginDecisionData(retirementReason: HtmlCacheEligibilityReason::AccessGated));
+
+            if (! $request->isMethod('HEAD') && $pageCache->hasStoredCopy($request)) {
+                RetireCachedUrlAction::run($request, $response);
+            }
+
             return false;
         }
 
@@ -798,6 +875,7 @@ final class HtmlCacheMiddleware
                 '',
                 $statusCode,
                 fragmented: $pageCache->hasCacheFragmentData($request, $extension),
+                storedContent: $content,
             );
         }
 
@@ -832,7 +910,10 @@ final class HtmlCacheMiddleware
         return $this->cacheHitResponse($request, $content, $statusCode, fragmented: true);
     }
 
-    private function cacheHitResponse(Request $request, string $content, int $statusCode, bool $fragmented = false): Response
+    /**
+     * @param  string|null  $storedContent  the stored bytes when the answer leaves them out, as it does for HEAD
+     */
+    private function cacheHitResponse(Request $request, string $content, int $statusCode, bool $fragmented = false, ?string $storedContent = null): Response
     {
         $response = $this->stripConfiguredCookies(response($content, $statusCode));
         $response->headers->set('Content-Type', 'text/html');
@@ -844,7 +925,16 @@ final class HtmlCacheMiddleware
             return $this->privateNoStore($response, $request);
         }
 
-        return $this->applyCacheHeaders($request, $response, forcePublic: true);
+        $response = $this->applyCacheHeaders($request, $response, forcePublic: true);
+
+        // The bytes name the copy. One made again differs, and a page that was withdrawn or closed
+        // never gets here, so nobody is told to keep a copy that is no longer the public one.
+        if ($statusCode === Response::HTTP_OK) {
+            $response->setEtag(hash('xxh128', $storedContent ?? $content), weak: true);
+            $response->isNotModified($request);
+        }
+
+        return $response;
     }
 
     private function coalescingRetryResponse(Request $request): Response
@@ -865,6 +955,7 @@ final class HtmlCacheMiddleware
         bool $applySurrogateKey = true,
         bool $forcePublic = false,
         bool $keepOriginHeaders = false,
+        ?CarbonImmutable $publicUntil = null,
     ): Response {
         if (! $forcePublic && $request->attributes->get(self::FRAGMENT_RENDER_FAILED_ATTRIBUTE) === true) {
             return $this->privateNoStore($response, $request);
@@ -894,23 +985,31 @@ final class HtmlCacheMiddleware
         }
 
         if (! $forcePublic && str_contains((string) $response->headers->get('Cache-Control'), 'public')) {
-            return $this->capRouteStaleWhileRevalidate($response);
+            return resolve(HtmlCachePublicationGuard::class)->mayStayPublic($request)
+                ? $this->capRouteStaleWhileRevalidate($response)
+                : $this->privateNoStore($response, $request);
         }
 
         if ($keepOriginHeaders) {
             return $response;
         }
 
-        if (! $forcePublic) {
+        $cacheControl = $forcePublic
+            ? sprintf('public, s-maxage=%d, max-age=%d, stale-while-revalidate=%d', $this->sharedMaxAge(), $this->browserMaxAge(), $this->staleWhileRevalidateSeconds())
+            : $this->cacheControlUntil($publicUntil);
+
+        if ($cacheControl === null) {
             return $this->privateNoStore($response, $request);
         }
 
-        $response->headers->set('Cache-Control', sprintf(
-            'public, s-maxage=%d, max-age=%d, stale-while-revalidate=%d',
-            $this->sharedMaxAge(),
-            $this->browserMaxAge(),
-            $this->staleWhileRevalidateSeconds(),
-        ));
+        if (! $forcePublic) {
+            // A CDN reads its own directive first, and nobody has shortened that one.
+            foreach (self::EDGE_CACHE_HEADERS as $header) {
+                $response->headers->remove($header);
+            }
+        }
+
+        $response->headers->set('Cache-Control', $cacheControl);
         $vary = implode(', ', config('capell-html-cache.cache_vary_headers', ['Accept-Encoding']));
 
         // Stale refresh validates this response again after middleware has written it.
@@ -925,6 +1024,24 @@ final class HtmlCacheMiddleware
         }
 
         return $response;
+    }
+
+    /**
+     * A lifetime that is over before the moment, with no stale use after it. Ages count whole
+     * seconds, so one is kept back. The page is not in the store's index either, so an edit may
+     * not purge it from a CDN: another reason to allow no stale copy.
+     */
+    private function cacheControlUntil(?CarbonImmutable $moment): ?string
+    {
+        $seconds = $moment instanceof CarbonImmutable
+            ? $moment->getTimestamp() - CarbonImmutable::now()->getTimestamp() - 1
+            : 0;
+
+        return $seconds < 1 ? null : sprintf(
+            'public, s-maxage=%d, max-age=%d, must-revalidate',
+            min($this->sharedMaxAge(), $seconds),
+            min($this->browserMaxAge(), $seconds),
+        );
     }
 
     private function applySurrogateKey(Request $request, Response $response): void
@@ -1007,9 +1124,7 @@ final class HtmlCacheMiddleware
             return true;
         }
 
-        $privatePaths = config('capell-html-cache.anonymous_session_cookie.private_paths', []);
-
-        if (is_array($privatePaths) && $privatePaths !== [] && $request->is(...$privatePaths)) {
+        if ($this->isPrivateSessionPath($request)) {
             return true;
         }
 

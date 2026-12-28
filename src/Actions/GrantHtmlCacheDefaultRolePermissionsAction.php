@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\Core\Enums\Install\InstallMode;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
@@ -32,16 +33,21 @@ final class GrantHtmlCacheDefaultRolePermissionsAction
      */
     public const array DEFAULT_ROLE_KEYS = ['editor', 'administrator'];
 
+    /** @var list<HtmlCachePermission> */
+    public const array PERMISSIONS = [HtmlCachePermission::ViewCachedModelUrls, HtmlCachePermission::ClearCachedModelUrls];
+
     public function handle(?string $guardName = null): void
     {
+        // Inside an application's own panel the role tables are the application's, and Capell never writes to them.
+        if (InstallMode::isEmbedded()) {
+            return;
+        }
+
         $guard = $guardName ?? config('auth.defaults.guard', 'web');
 
         EnsureHtmlCachePermissionsAction::run($guard);
 
-        $permissions = [
-            HtmlCachePermission::ViewCachedModelUrls->value,
-            HtmlCachePermission::ClearCachedModelUrls->value,
-        ];
+        $permissions = array_column(self::PERMISSIONS, 'value');
 
         Role::query()
             ->where('guard_name', $guard)

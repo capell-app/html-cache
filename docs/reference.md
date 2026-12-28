@@ -82,6 +82,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 ### Listeners
 
 - `RemediatePrivateSiteSpecHtmlCache`
+- `RemoveCopiesLeftByMaintenance`
 
 ### Actions
 
@@ -123,6 +124,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `GrantHtmlCacheDefaultRolePermissionsAction`
 - `InspectEdgeCachePurgeReadinessAction`
 - `InspectEdgeCachePurgeThrottleAction`
+- `InstallHtmlCachePackageAction`
 - `ListCacheMapResourceOptionsAction`
 - `MarkAllCachedUrlsStaleAction`
 - `MarkCachedUrlStaleAction`
@@ -146,6 +148,8 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `RecordHtmlCacheRequestObservationAction`
 - `RefreshCachedUrlAtomicallyAction`
 - `RefreshOriginStaleCachedUrlAction`
+- `RemoveLeftoverStoredCopiesAction`
+- `RemoveStoredCopiesAction`
 - `RenderCoalescedHtmlCacheMissAction`
 - `RenderWithinHtmlCacheBudgetAction`
 - `ResolveCachedUrlsForModelAction`
@@ -211,6 +215,10 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `capell:html-cache:retire-private-routes`
 - `capell:static-site`
 
+### Manifest action API
+
+- `install: Capell\HtmlCache\Actions\InstallHtmlCachePackageAction`
+
 ### Scheduled commands
 
 - `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`
@@ -232,6 +240,7 @@ HTML Cache is an **Available** Capell package in the **Capell Essentials** produ
 - `console-command: Capell\HtmlCache\Manifest\HtmlCacheConsoleCommandsContribution`
 - `dashboard-widget: Capell\HtmlCache\Manifest\HtmlCacheDashboardFilamentWidgetsContribution`
 - `model: Capell\HtmlCache\Manifest\HtmlCacheModelsContribution`
+- `permission: Capell\HtmlCache\Manifest\HtmlCachePermissionsContribution`
 - `route: Capell\HtmlCache\Manifest\HtmlCacheFrontendRoutesContribution`
 - `scheduled-job: Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution`
 - `scheduled-job: Capell\HtmlCache\Manifest\HtmlCacheStaleProcessingScheduleContribution`

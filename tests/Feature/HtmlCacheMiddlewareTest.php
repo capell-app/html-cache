@@ -18,6 +18,7 @@ use Capell\Frontend\Support\Render\RenderHookRegistry;
 use Capell\Frontend\Support\Routing\FrontendRouteMiddlewareRegistry;
 use Capell\Frontend\Support\Security\PublicHtmlSafetyInspector;
 use Capell\Frontend\Support\Security\PublicLivewireScripts;
+use Capell\HtmlCache\Actions\ClearCachedUrlAction;
 use Capell\HtmlCache\Actions\RecordHtmlCacheHitAction;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Jobs\FlushHtmlCacheHitBatchJob;
@@ -637,6 +638,72 @@ it('sends a client that explicitly accepts markdown to the application instead o
         ->and($browser->headers->get('X-Frontend-Cache'))->toBe('HIT');
 });
 
+it('answers a visitor who still holds the stored page without sending it again', function (string $method): void {
+    Storage::fake('page_cache');
+    config()->set('capell-html-cache.cache_skip_authenticated', false);
+    SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $ask = function (string $html, ?string $held = null, bool $signedIn = false) use ($method): Symfony\Component\HttpFoundation\Response {
+        $request = Request::create('https://example.test/about', $method);
+        $request->headers->set('If-None-Match', $held);
+        // Binding a request gives it the framework's own user resolver, so the visitor comes after.
+        app()->instance('request', $request);
+        $request->setUserResolver(static fn (): ?User => $signedIn ? User::factory()->create() : null);
+
+        return resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): Response => response($html, $html === '' ? 404 : 200, ['Content-Type' => 'text/html']));
+    };
+    $store = function (string $html): void {
+        $request = Request::create('https://example.test/about');
+        app()->instance('request', $request);
+        resolve(PageCache::class)->cache($this->beginCacheRender($request), response($html, 200, ['Content-Type' => 'text/html']));
+    };
+
+    $store('<main>first</main>');
+    $etag = $ask('origin')->headers->get('ETag');
+    $again = $ask('origin', $etag);
+
+    capell_expect($etag)->toBeString()
+        ->and($again->getStatusCode())->toBe(304)
+        ->and((string) $again->getContent())->toBe('')
+        ->and($again->headers->get('ETag'))->toBe($etag)
+        ->and((string) $again->headers->get('Cache-Control'))->toContain('public')
+        // A proxy that compresses the page sends the same validator in its strong form.
+        ->and($ask('origin', substr((string) $etag, 2))->getStatusCode())->toBe(304);
+
+    // The copy for a signed-in visitor is theirs alone, so it carries nothing to compare.
+    $signedIn = $ask('origin', $etag, signedIn: true);
+    capell_expect($signedIn->getStatusCode())->toBe(200)
+        ->and($signedIn->headers->has('ETag'))->toBeFalse();
+
+    $store('<main>changed</main>');
+    $changed = $ask('origin', $etag);
+    capell_expect($changed->getStatusCode())->toBe(200)
+        ->and($changed->headers->get('ETag'))->not->toBe($etag);
+
+    ClearCachedUrlAction::run('https://example.test/about');
+    capell_expect($ask('', $changed->headers->get('ETag'))->getStatusCode())->toBe(404);
+})->with(['GET', 'HEAD']);
+
+it('sends a page whole to a visitor who holds an older copy once its gate is closed', function (): void {
+    Storage::fake('page_cache');
+    htmlCacheCreateAccessGateAreasTable();
+    SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $request = Request::create('https://example.test/about');
+    app()->instance('request', $request);
+    resolve(PageCache::class)->cache($this->beginCacheRender($request), response('<main>public</main>', 200, ['Content-Type' => 'text/html']));
+    $etag = resolve(HtmlCacheMiddleware::class)->handle(Request::create('https://example.test/about'), static fn (): Response => throw new RuntimeException('The stored page was not used.'))->headers->get('ETag');
+
+    $gated = Request::create('https://example.test/about');
+    $gated->headers->set('If-None-Match', $etag);
+    $gated->attributes->set('access_gate.protected', true);
+    app()->instance('request', $gated);
+    $response = resolve(HtmlCacheMiddleware::class)->handle($gated, static fn (): Response => response('<main>sign in</main>', 200, ['Content-Type' => 'text/html']));
+
+    capell_expect($etag)->toBeString()
+        ->and($response->getStatusCode())->toBe(200)
+        ->and($response->getContent())->toBe('<main>sign in</main>')
+        ->and($response->headers->has('ETag'))->toBeFalse();
+});
+
 it('serves cached html privately to a signed-in visitor with a session cookie', function (): void {
     Storage::fake('page_cache');
     config()->set('session.cookie', 'capell_session');
@@ -1031,6 +1098,33 @@ it('bypasses cached html for access gated protected requests', function (): void
         ->and($response->headers->get('X-Frontend-Cache'))->toBeNull()
         ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store');
 });
+
+it('stores no page that the gate marks while it is made, and takes an older copy away', function (bool $refresh): void {
+    Storage::fake('page_cache');
+    SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+
+    if ($refresh) {
+        $stored = Request::create('https://example.test/about');
+        app()->instance('request', $stored);
+        resolve(PageCache::class)->cache($this->beginCacheRender($stored), response('<main>older copy</main>', 200, ['Content-Type' => 'text/html']));
+        capell_expect(Storage::disk('page_cache')->allFiles())->not->toBe([]);
+    }
+
+    $request = Request::create('https://example.test/about');
+    $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, $refresh);
+    app()->instance('request', $request);
+    $response = resolve(HtmlCacheMiddleware::class)->handle($request, static function (Request $request): Response {
+        // The gate before a page is asked once the page is known, after the cache was read.
+        $request->attributes->set('access_gate.protected', true);
+
+        return response('<main>let through</main>', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'public, max-age=600']);
+    });
+
+    capell_expect($response->getContent())->toBe('<main>let through</main>')
+        ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')->not->toContain('public')
+        ->and($request->attributes->get(HtmlCacheMiddleware::CACHE_WRITE_SUCCEEDED_ATTRIBUTE))->toBeFalse()
+        ->and(array_filter(Storage::disk('page_cache')->allFiles(), static fn (string $file): bool => str_ends_with($file, '.html')))->toBe([]);
+})->with(['a visit' => [false], 'a refresh of a stored page' => [true]]);
 
 it('bypasses cached html for access gate browser token requests even when authenticated cache reads are enabled', function (): void {
     Storage::fake('page_cache');

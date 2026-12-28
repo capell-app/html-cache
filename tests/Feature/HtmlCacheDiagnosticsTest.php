@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 
-require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
+require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
 uses(HtmlCacheTestCase::class);
 
@@ -245,6 +245,47 @@ it('reports when no cached model urls are tracked', function (): void {
     $checks = BuildCachedModelUrlDiagnosticsAction::run();
 
     expect($checks)->toHaveCount(1)
-        ->and($checks[0]->status)->toBe('amber')
+        ->and($checks[0]->status)->toBe('note')
         ->and($checks[0]->detail)->toBe(__('capell-html-cache::admin.no_cached_model_urls_tracked'));
+});
+
+it('treats a long list of tracked pages as a count and still reports an unsafe file in a limited sample', function (): void {
+    Storage::fake('page_cache');
+    config([
+        'capell-html-cache.site_health_cached_url_limit' => 1,
+        'capell-html-cache.site_health_public_html_scan_limit' => 1,
+    ]);
+    $user = User::factory()->create();
+    $user->assignRole('super_admin');
+
+    test()->actingAs($user);
+
+    $siteDomain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $page = Page::factory()->recycle($siteDomain->site)->withTranslations()->create();
+
+    foreach (['/about', '/contact'] as $minutesAgo => $path) {
+        $url = 'https://example.test' . $path;
+        CachedModelUrl::query()->create([
+            'url' => $url,
+            'url_hash' => CachedModelUrl::hashUrl($url),
+            'path' => $path,
+            'site_id' => $siteDomain->site_id,
+            'site_domain_id' => $siteDomain->getKey(),
+            'language_id' => $siteDomain->language_id,
+            'cacheable_type' => $page->getMorphClass(),
+            'cacheable_id' => $page->getKey(),
+            'cached_at' => now(),
+            'last_seen_at' => now()->subMinutes($minutesAgo),
+        ]);
+    }
+
+    $inspected = resolve(HtmlCachePathResolver::class)->pathForUrl('/about', $siteDomain);
+    Storage::disk('page_cache')->put($inspected, '<main>safe</main>');
+
+    expect(collect(BuildCachedModelUrlDiagnosticsAction::run())->pluck('status')->all())->toBe(['green'])
+        ->and(collect(BuildHtmlCachePublicOutputSafetyDiagnosticsAction::run())->pluck('status')->all())->toBe(['note', 'green']);
+
+    Storage::disk('page_cache')->put($inspected, '<div data-capell-editor="1"></div>');
+
+    expect(collect(BuildHtmlCachePublicOutputSafetyDiagnosticsAction::run())->pluck('status')->all())->toBe(['note', 'red']);
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Support\StaticSite;
 
+use Capell\Core\Actions\ResolvePublicPageableMorphTypesAction;
 use Capell\Core\Actions\SiteDomains\ResolveSiteDomainUrlAction;
 use Capell\Core\Actions\Translations\ResolveLanguageFallbackChainAction;
 use Capell\Core\Actions\VisitUrlAction;
@@ -21,6 +22,7 @@ use Capell\HtmlCache\Actions\RetireCachedUrlAction;
 use Capell\HtmlCache\Data\HtmlCacheOriginDecisionData;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
+use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Closure;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
@@ -138,8 +140,9 @@ final class StaticSiteGenerator
     private function loadUrlCount(SiteDomain $siteDomain): int
     {
         $siteDomain->loadCount([
-            'pageUrls' => fn (Builder $query): Builder => $query->whereHas(
+            'pageUrls' => fn (Builder $query): Builder => $query->whereHasMorph(
                 'pageable',
+                ResolvePublicPageableMorphTypesAction::run(),
                 fn (BuilderContract $query): BuilderContract => $query->whereHas(
                     'blueprint',
                     fn (BuilderContract $query): BuilderContract => $query->enabled()->accessible(),
@@ -191,8 +194,10 @@ final class StaticSiteGenerator
     private function generatablePageUrlsQuery(SiteDomain $siteDomain): Builder
     {
         return PageUrl::query()
-            ->whereHas(
+            // The types are named, because an uninstalled extension leaves its addresses behind and its type has no class.
+            ->whereHasMorph(
                 'pageable',
+                ResolvePublicPageableMorphTypesAction::run(),
                 fn (BuilderContract $query): BuilderContract => $query
                     ->whereHas(
                         'blueprint',
@@ -261,8 +266,9 @@ final class StaticSiteGenerator
 
         foreach ($fallbackLanguageIds as $languageId) {
             $candidates = PageUrl::query()
-                ->whereHas(
+                ->whereHasMorph(
                     'pageable',
+                    ResolvePublicPageableMorphTypesAction::run(),
                     fn (BuilderContract $query): BuilderContract => $query->whereHas(
                         'blueprint',
                         fn (BuilderContract $query): BuilderContract => $query->enabled()->accessible(),
@@ -298,7 +304,7 @@ final class StaticSiteGenerator
     private function visitUrl(string $url, ?int $pageId = null): void
     {
         if (config('capell-html-cache.static_generation.internal_requests', false) === true) {
-            $this->visitUrlInternally($url, $pageId);
+            PageDrawScope::during(fn () => $this->visitUrlInternally($url, $pageId));
 
             return;
         }
@@ -359,12 +365,15 @@ final class StaticSiteGenerator
             'SERVER_PORT' => $port,
             'HTTPS' => $scheme === 'https' ? 'on' : 'off',
         ]);
+        // Symfony fills in English, and a site that sends visitors to their language would redirect every other page.
+        $request->headers->remove('Accept-Language');
         $request->attributes->set(HtmlCacheMiddleware::SYNTHETIC_RENDER_ATTRIBUTE, true);
         // Generation must observe origin policy even when a previous public artefact exists.
         $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, true);
 
         $previousRequest = resolve('request');
         app()->instance('request', $request);
+        resolve(RetrievedModelStore::class)->startRender();
 
         try {
             $kernel = resolve(HttpKernel::class);

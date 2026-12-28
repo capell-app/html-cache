@@ -10,7 +10,7 @@ Super Admins, and anyone you give the cache permissions to, get a Cached pages l
 
 - **Price and availability:** Check current availability and price on the [Capell Marketplace listing](https://capell.app/marketplace/extensions/html-cache).
 - **Licence:** Published under MIT in `composer.json`.
-- **Requires:** `PHP ^8.4`, `capell-app/admin ^1.0.92`, `capell-app/core ^1.0.92`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`, `laravel/framework ^12.41.1|^13.0`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14`.
+- **Requires:** `PHP ^8.4`, `capell-app/admin ^1.0.100`, `capell-app/core ^1.0.100`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`, `laravel/framework ^12.41.1|^13.0`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14`.
 - **Install:** `composer require capell-app/html-cache`.
 
 ## Quick Start
@@ -29,7 +29,7 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 
 ## Limits And Pitfalls
 
-- Install the required Capell packages at the versions in `composer.json`: `capell-app/admin ^1.0.92`, `capell-app/core ^1.0.92`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`.
+- Install the required Capell packages at the versions in `composer.json`: `capell-app/admin ^1.0.100`, `capell-app/core ^1.0.100`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`.
 - Run migrations before opening package resources or public routes.
 - Keep the host Laravel scheduler running so package-registered schedules can execute: `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`, `capell:html-cache:process-stale (package registered)`.
 - Keep public Blade and cached HTML free of authoring markers, model IDs, permissions, signed editor URLs, and lazy database queries.
@@ -55,7 +55,7 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 - Required packages: `capell-app/admin`, `capell-app/core`, `capell-app/discovery-foundation`, `capell-app/frontend`.
 - Admin navigation: declares `admin-page: HtmlCacheAdminPagesContribution`, `admin-resource: HtmlCacheAdminResourcesContribution`; each Filament page or resource controls its own navigation visibility.
 - Admin/editor extensions: `dashboard-widget: HtmlCacheDashboardFilamentWidgetsContribution`.
-- Permissions: `capell-html-cache.view`, `capell-html-cache.clear`, `capell-html-cache.maintenance.manage`; access also governed by package policies: `CachedModelUrlPolicy`.
+- Permissions: `capell-html-cache.view`, `capell-html-cache.clear`, `capell-html-cache.maintenance.manage`; permission contributions: `Capell\HtmlCache\Manifest\HtmlCachePermissionsContribution`; access also governed by package policies: `CachedModelUrlPolicy`.
 - Public routes: registers `HtmlCacheFrontendRoutesContribution`.
 - Database changes: package migrations are declared.
 - Config: `config/capell-html-cache.php`.

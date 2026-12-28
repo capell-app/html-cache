@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Console\Commands;
 
 use Capell\HtmlCache\Actions\ProcessStaleHtmlCacheAction;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
 use Illuminate\Console\Command;
 
 final class ProcessStaleHtmlCacheCommand extends Command
@@ -15,6 +16,12 @@ final class ProcessStaleHtmlCacheCommand extends Command
 
     public function handle(): int
     {
+        if (StoredPagesSwitch::extensionIsOff()) {
+            $this->info((string) __('capell-html-cache::cache.off_refused'));
+
+            return Command::SUCCESS;
+        }
+
         $limit = $this->limit();
         $result = ProcessStaleHtmlCacheAction::run($limit, (bool) $this->option('suppress-inline-edge-purge'));
 

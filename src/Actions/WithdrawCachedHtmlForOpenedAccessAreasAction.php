@@ -11,10 +11,12 @@ use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * An active Access Gate area with a future opens_at does not gate yet, so public
- * pages are cached and the web server serves them straight from disk. Reaching
- * opens_at fires no model event, so this sweep withdraws every cached copy and
- * the edge copies at that moment.
+ * While an active Access Gate area is still to open, no page of its site is written
+ * to disk, and copies in browsers and CDNs end before the moment
+ * (PublicReadDiskCopyPolicy). Closing the page does not depend on this sweep. It
+ * takes away what those rules did not cover, such as a copy left by an older
+ * version or by an area written straight to the database. Reaching opens_at fires
+ * no model event, so every cached copy and the edge copies are withdrawn then.
  *
  * The area records the opens_at value it has withdrawn for in
  * cache_withdrawn_for_opens_at, so each opening is withdrawn once and a

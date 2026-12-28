@@ -9,6 +9,7 @@ use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\Tests\Fixtures\Models\User;
 use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -58,6 +59,11 @@ function maintenanceCacheSiteManager(array $sites): User
     $user = User::factory()->create();
     $user->givePermissionTo(HtmlCachePermission::ManageMaintenance->value);
 
+    // Preparing a site for the first time makes its maintenance page, which is a live page.
+    foreach (['View:Page', 'Update:Page', 'Publish:Page'] as $permission) {
+        $user->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+
     $role = Role::findOrCreate('maintenance-site-manager', 'web');
 
     foreach ($sites as $site) {
@@ -89,6 +95,6 @@ function maintenanceCacheSiteManager(array $sites): User
 function flushPendingAfterCommitCallbacks(): void
 {
     /** @var DatabaseTransactionsManager $manager */
-    $manager = app('db.transactions');
+    $manager = resolve(DatabaseTransactionsManager::class);
     $manager->getPendingTransactions()->last()?->executeCallbacks();
 }

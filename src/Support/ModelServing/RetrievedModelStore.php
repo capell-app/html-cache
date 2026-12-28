@@ -96,17 +96,29 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
         return $keys;
     }
 
+    /**
+     * Start a page with an empty list. A process that renders many pages also reads
+     * models between them, and those belong to no page. Call it before the request is
+     * handled: resolving the page already tracks its site and theme.
+     */
+    public function startRender(): void
+    {
+        $this->retrievedModels = [];
+    }
+
     public function flushToUrl(string $url): void
     {
-        if ($url === '' || $this->retrievedModels === []) {
-            $this->retrievedModels = [];
+        // Emptied before anything is written: a page that cannot be noted must not
+        // pass its records on to the next page this process renders.
+        $retrievedModels = $this->retrievedModels;
+        $this->retrievedModels = [];
 
+        if ($url === '' || $retrievedModels === []) {
             return;
         }
 
         if ($this->isSyntheticRender()) {
-            RecordCachedModelUrlsAction::run($url, $this->retrievedModels, CarbonImmutable::now());
-            $this->retrievedModels = [];
+            RecordCachedModelUrlsAction::run($url, $retrievedModels, CarbonImmutable::now());
 
             return;
         }
@@ -118,7 +130,6 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
         }
 
         if ($mode === 'deferred') {
-            $retrievedModels = $this->retrievedModels;
             $seenAt = CarbonImmutable::now();
 
             defer(static function () use ($url, $retrievedModels, $seenAt): void {
@@ -135,12 +146,10 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
                 }
             });
         } elseif ($mode === 'async') {
-            dispatch(new RegisterCachedModelUrlsJob($url, $this->retrievedModels, CarbonImmutable::now()));
+            dispatch(new RegisterCachedModelUrlsJob($url, $retrievedModels, CarbonImmutable::now()));
         } else {
-            dispatch_sync(new RegisterCachedModelUrlsJob($url, $this->retrievedModels, CarbonImmutable::now()));
+            dispatch_sync(new RegisterCachedModelUrlsJob($url, $retrievedModels, CarbonImmutable::now()));
         }
-
-        $this->retrievedModels = [];
     }
 
     private function isSyntheticRender(): bool

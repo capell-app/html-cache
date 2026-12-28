@@ -5,9 +5,9 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "4730852fd352c49c731c18afb76fc8f1c02e3b28",
+                "commit": "2fa631a12ad42160cb02bc2a16c9cd9d252ebc00",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "8e62ec8a306b007f495bcfbaafcfca48425f3d5375d982da517ef40fcd5a75a8",
+                    "Providers/HtmlCacheServiceProvider.php": "5383678652b7d2997210f37c74d6db1da6fca54158a1c7215e0906857f1e0602",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": null
@@ -83,14 +83,6 @@
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
                             "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\Frontend\\Contracts\\RenderedModelTracker bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=c030ee4c203b06cb4fe57df2196412b7",
-                            []
-                        ],
-                        "shared": true
-                    },
-                    "Capell\\Frontend\\Contracts\\StaticErrorPageStore": {
-                        "concrete": [
-                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Error\\HtmlCacheStaticErrorPageStore bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=6e9e794dd0988c31f06be2b8bd678812",
                             []
                         ],
                         "shared": true
@@ -199,6 +191,17 @@
                         ],
                         "shared": false
                     },
+                    "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages"
+                            }
+                        ],
+                        "shared": true
+                    },
                     "Capell\\HtmlCache\\Support\\Cache\\HtmlCachePathResolver": {
                         "concrete": [
                             "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
@@ -254,14 +257,6 @@
                             }
                         ],
                         "shared": false
-                    },
-                    "Capell\\HtmlCache\\Support\\Error\\HtmlCacheStaticErrorPageStore": {
-                        "concrete": [
-                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Error\\HtmlCacheStaticErrorPageStore bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=74811a7e0614d10f3b37b622aa93dbcb",
-                            []
-                        ],
-                        "shared": true
                     },
                     "Capell\\HtmlCache\\Support\\Extensions\\ExtensionCacheSafetyResolver": {
                         "concrete": [
@@ -691,6 +686,25 @@
                             []
                         ]
                     ],
+                    "Capell\\Core\\Events\\PackageInstalled": [
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\PackageInstalled|Capell\\Core\\Events\\PackageUninstalled $event):void source=7fc6f21cb89ba16ffe2e15e09592a614",
+                            []
+                        ]
+                    ],
+                    "Capell\\Core\\Events\\PackageUninstalled": [
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\PackageUninstalled $event):void source=35694469af9f4168d4706a795df307dc",
+                            []
+                        ],
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\PackageInstalled|Capell\\Core\\Events\\PackageUninstalled $event):void source=7fc6f21cb89ba16ffe2e15e09592a614",
+                            []
+                        ]
+                    ],
                     "Capell\\Core\\Events\\SiteSpecPrivacyRepaired": [
                         [
                             "Capell\\HtmlCache\\Listeners\\RemediatePrivateSiteSpecHtmlCache",
@@ -707,6 +721,12 @@
                             "<package>/src/Support/Cache/UserSetDuringRequest.php",
                             "static Capell\\HtmlCache\\Support\\Cache\\UserSetDuringRequest::record():void source=3dcd686b99b3929803055573817ee497",
                             []
+                        ]
+                    ],
+                    "Illuminate\\Foundation\\Events\\MaintenanceModeDisabled": [
+                        [
+                            "Capell\\HtmlCache\\Listeners\\RemoveCopiesLeftByMaintenance",
+                            "handle"
                         ]
                     ],
                     "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
@@ -770,6 +790,13 @@
                             []
                         ]
                     ],
+                    "eloquent.updated: Capell\\Core\\Models\\CapellExtension": [
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\CapellExtension $extension):void source=4b0ad58f003c494b835f5e12a4b90a94",
+                            []
+                        ]
+                    ],
                     "eloquent.updated: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
@@ -795,12 +822,12 @@
                     ],
                     "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
                         {
-                            "after": null,
-                            "before": [
+                            "after": [
                                 "<vendor>/spatie/laravel-ray/src/Watchers/HttpClientWatcher.php",
                                 "Spatie\\LaravelRay\\Watchers\\HttpClientWatcher(Illuminate\\Http\\Client\\Events\\ResponseReceived $event): bound=Spatie\\LaravelRay\\Watchers\\HttpClientWatcher",
                                 []
                             ],
+                            "before": null,
                             "entry": [
                                 "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
                                 "record"
@@ -828,11 +855,9 @@
                         {
                             "after": null,
                             "before": [
-                                "<vendor>/spatie/laravel-activitylog/src/Traits/LogsActivity.php",
-                                "Capell\\Core\\Models\\Page(Illuminate\\Database\\Eloquent\\Model $model):",
-                                {
-                                    "eventName": "deleted"
-                                }
+                                "<package:core>/src/Models/Concerns/HasPublishDates.php",
+                                "static Capell\\Core\\Models\\Page(Illuminate\\Database\\Eloquent\\Model $record):void",
+                                []
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
@@ -915,12 +940,14 @@
                     "aliases": {
                         "frontend.cache": "Capell\\HtmlCache\\Http\\Middleware\\HtmlCacheMiddleware",
                         "frontend.model_events": "Capell\\HtmlCache\\Http\\Middleware\\EnsureModelEventsRegistered",
+                        "frontend.model_events_start": "Capell\\HtmlCache\\Http\\Middleware\\StartModelEvents",
                         "frontend.no_session_cookies_on_cache": "Capell\\HtmlCache\\Http\\Middleware\\PreventSessionCookieOnCacheableRequests"
                     },
                     "groups": {
                         "capell-frontend": [
                             "frontend.no_session_cookies_on_cache",
                             "frontend.cache",
+                            "frontend.model_events_start",
                             "frontend.model_events"
                         ]
                     }
@@ -937,6 +964,11 @@
                                 "after": "web",
                                 "before": "frontend.maintenance",
                                 "entry": "frontend.cache"
+                            },
+                            {
+                                "after": "web",
+                                "before": "frontend.maintenance",
+                                "entry": "frontend.model_events_start"
                             },
                             {
                                 "after": "frontend.anonymous_cacheable_render",
@@ -1032,6 +1064,14 @@
                     ],
                     [
                         "frontend-route-middleware",
+                        "frontend-middleware:frontend.model_events_start",
+                        "frontend.model_events_start",
+                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
+                        "frontend",
+                        "context"
+                    ],
+                    [
+                        "frontend-route-middleware",
                         "frontend-middleware:frontend.model_events",
                         "frontend.model_events",
                         "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
@@ -1096,6 +1136,11 @@
                             "frontend-route-middleware",
                             "frontend-middleware:frontend.cache",
                             "frontend.cache"
+                        ],
+                        [
+                            "frontend-route-middleware",
+                            "frontend-middleware:frontend.model_events_start",
+                            "frontend.model_events_start"
                         ],
                         [
                             "frontend-route-middleware",
@@ -1203,6 +1248,7 @@
                         "middleware": [
                             "frontend.no_session_cookies_on_cache",
                             "frontend.cache",
+                            "frontend.model_events_start",
                             "frontend.model_events"
                         ]
                     }
@@ -1302,6 +1348,9 @@
                     "capell.runtime-refresh.warmer": [
                         "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
+                    "capell.upgrade-tasks": [
+                        "Capell\\HtmlCache\\Support\\Upgrade\\StoredPagesWaitForMaintenanceUpgradeTask"
+                    ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
                         "Capell\\HtmlCache\\Observers\\HtmlCacheModelInvalidationObserver"
@@ -1338,6 +1387,9 @@
                     "capell.runtime-refresh.warmer": [
                         "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
+                    "capell.upgrade-tasks": [
+                        "Capell\\HtmlCache\\Support\\Upgrade\\StoredPagesWaitForMaintenanceUpgradeTask"
+                    ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
                         "Capell\\HtmlCache\\Observers\\HtmlCacheModelInvalidationObserver"
@@ -1349,36 +1401,6 @@
             },
             "uninstalledSurfaces": {
                 "bindings": {
-                    "Capell\\Admin\\Contracts\\Cache\\StaticSiteGenerationDispatcher": {
-                        "concrete": [
-                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
-                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
-                            {
-                                "abstract": "Capell\\Admin\\Contracts\\Cache\\StaticSiteGenerationDispatcher",
-                                "concrete": "Capell\\HtmlCache\\Support\\Admin\\HtmlCacheStaticSiteGenerationDispatcher"
-                            }
-                        ],
-                        "shared": true
-                    },
-                    "Capell\\Frontend\\Contracts\\FrontendOutputCacheInvalidator": {
-                        "concrete": [
-                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
-                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
-                            {
-                                "abstract": "Capell\\Frontend\\Contracts\\FrontendOutputCacheInvalidator",
-                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlFrontendOutputCacheInvalidator"
-                            }
-                        ],
-                        "shared": true
-                    },
-                    "Capell\\Frontend\\Contracts\\RenderedModelTracker": {
-                        "concrete": [
-                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\Frontend\\Contracts\\RenderedModelTracker bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=c030ee4c203b06cb4fe57df2196412b7",
-                            []
-                        ],
-                        "shared": true
-                    },
                     "Capell\\HtmlCache\\Contracts\\CachePurger": {
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
@@ -1405,6 +1427,17 @@
                             {
                                 "abstract": "Capell\\HtmlCache\\Support\\AccessGate\\ActiveAccessGateAreaResolver",
                                 "concrete": "Capell\\HtmlCache\\Support\\AccessGate\\ActiveAccessGateAreaResolver"
+                            }
+                        ],
+                        "shared": true
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages"
                             }
                         ],
                         "shared": true
@@ -1861,115 +1894,13 @@
                         "Capell\\HtmlCache\\Providers\\MigrationMetadataServiceProvider"
                     ]
                 },
-                "listeners": {
-                    "Capell\\Core\\Events\\SiteSpecPrivacyRepaired": [
-                        [
-                            "Capell\\HtmlCache\\Listeners\\RemediatePrivateSiteSpecHtmlCache",
-                            "handle"
-                        ]
-                    ],
-                    "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
-                        [
-                            "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
-                            "record"
-                        ]
-                    ]
-                },
-                "listeners-positions": {
-                    "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
-                        {
-                            "after": null,
-                            "before": [
-                                "<vendor>/spatie/laravel-ray/src/Watchers/HttpClientWatcher.php",
-                                "Spatie\\LaravelRay\\Watchers\\HttpClientWatcher(Illuminate\\Http\\Client\\Events\\ResponseReceived $event): bound=Spatie\\LaravelRay\\Watchers\\HttpClientWatcher",
-                                []
-                            ],
-                            "entry": [
-                                "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
-                                "record"
-                            ]
-                        }
-                    ]
-                },
                 "middleware": {
                     "aliases": {
                         "frontend.cache": "Capell\\HtmlCache\\Http\\Middleware\\HtmlCacheMiddleware",
                         "frontend.model_events": "Capell\\HtmlCache\\Http\\Middleware\\EnsureModelEventsRegistered",
+                        "frontend.model_events_start": "Capell\\HtmlCache\\Http\\Middleware\\StartModelEvents",
                         "frontend.no_session_cookies_on_cache": "Capell\\HtmlCache\\Http\\Middleware\\PreventSessionCookieOnCacheableRequests"
-                    },
-                    "groups": {
-                        "capell-frontend": [
-                            "frontend.no_session_cookies_on_cache",
-                            "frontend.cache",
-                            "frontend.model_events"
-                        ]
                     }
-                },
-                "middleware-positions": {
-                    "groups": {
-                        "capell-frontend": [
-                            {
-                                "after": "frontend.language_detect",
-                                "before": "web",
-                                "entry": "frontend.no_session_cookies_on_cache"
-                            },
-                            {
-                                "after": "web",
-                                "before": "frontend.maintenance",
-                                "entry": "frontend.cache"
-                            },
-                            {
-                                "after": "frontend.anonymous_cacheable_render",
-                                "before": null,
-                                "entry": "frontend.model_events"
-                            }
-                        ]
-                    }
-                },
-                "receipt-emissions": [
-                    [
-                        "frontend-route-middleware",
-                        "frontend-middleware:frontend.no_session_cookies_on_cache",
-                        "frontend.no_session_cookies_on_cache",
-                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
-                        "frontend",
-                        "context"
-                    ],
-                    [
-                        "frontend-route-middleware",
-                        "frontend-middleware:frontend.cache",
-                        "frontend.cache",
-                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
-                        "frontend",
-                        "context"
-                    ],
-                    [
-                        "frontend-route-middleware",
-                        "frontend-middleware:frontend.model_events",
-                        "frontend.model_events",
-                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
-                        "frontend",
-                        "context"
-                    ]
-                ],
-                "receipts": {
-                    "frontend-route-middleware": [
-                        [
-                            "frontend-route-middleware",
-                            "frontend-middleware:frontend.no_session_cookies_on_cache",
-                            "frontend.no_session_cookies_on_cache"
-                        ],
-                        [
-                            "frontend-route-middleware",
-                            "frontend-middleware:frontend.cache",
-                            "frontend.cache"
-                        ],
-                        [
-                            "frontend-route-middleware",
-                            "frontend-middleware:frontend.model_events",
-                            "frontend.model_events"
-                        ]
-                    ]
                 },
                 "registries": {
                     "Capell\\Core\\Support\\Migration\\MigrationRootRegistry": {
@@ -1989,21 +1920,11 @@
                                 }
                             ]
                         }
-                    },
-                    "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry": {
-                        "middleware": [
-                            "frontend.no_session_cookies_on_cache",
-                            "frontend.cache",
-                            "frontend.model_events"
-                        ]
                     }
                 },
                 "tagged-consumers": {
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
-                    ],
-                    "capell.runtime-refresh.warmer": [
-                        "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
@@ -2013,9 +1934,6 @@
                 "tags": {
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
-                    ],
-                    "capell.runtime-refresh.warmer": [
-                        "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
@@ -2040,6 +1958,14 @@
                     "frontend-route-middleware",
                     "frontend-middleware:frontend.cache",
                     "frontend.cache",
+                    "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
+                    "frontend",
+                    "context"
+                ],
+                [
+                    "frontend-route-middleware",
+                    "frontend-middleware:frontend.model_events_start",
+                    "frontend.model_events_start",
                     "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
                     "frontend",
                     "context"
@@ -2121,9 +2047,9 @@
         "cache-enabled": {
             "source": {
                 "ref": "HEAD",
-                "commit": "4730852fd352c49c731c18afb76fc8f1c02e3b28",
+                "commit": "2fa631a12ad42160cb02bc2a16c9cd9d252ebc00",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "8e62ec8a306b007f495bcfbaafcfca48425f3d5375d982da517ef40fcd5a75a8",
+                    "Providers/HtmlCacheServiceProvider.php": "5383678652b7d2997210f37c74d6db1da6fca54158a1c7215e0906857f1e0602",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": "packages/html-cache/tests/Integration/Providers/Fixtures/cache-enabled.php"
@@ -2315,6 +2241,17 @@
                         ],
                         "shared": false
                     },
+                    "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages"
+                            }
+                        ],
+                        "shared": true
+                    },
                     "Capell\\HtmlCache\\Support\\Cache\\HtmlCachePathResolver": {
                         "concrete": [
                             "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
@@ -2803,6 +2740,25 @@
                             []
                         ]
                     ],
+                    "Capell\\Core\\Events\\PackageInstalled": [
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\PackageInstalled|Capell\\Core\\Events\\PackageUninstalled $event):void source=7fc6f21cb89ba16ffe2e15e09592a614",
+                            []
+                        ]
+                    ],
+                    "Capell\\Core\\Events\\PackageUninstalled": [
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\PackageUninstalled $event):void source=35694469af9f4168d4706a795df307dc",
+                            []
+                        ],
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\PackageInstalled|Capell\\Core\\Events\\PackageUninstalled $event):void source=7fc6f21cb89ba16ffe2e15e09592a614",
+                            []
+                        ]
+                    ],
                     "Capell\\Core\\Events\\SiteSpecPrivacyRepaired": [
                         [
                             "Capell\\HtmlCache\\Listeners\\RemediatePrivateSiteSpecHtmlCache",
@@ -2819,6 +2775,12 @@
                             "<package>/src/Support/Cache/UserSetDuringRequest.php",
                             "static Capell\\HtmlCache\\Support\\Cache\\UserSetDuringRequest::record():void source=3dcd686b99b3929803055573817ee497",
                             []
+                        ]
+                    ],
+                    "Illuminate\\Foundation\\Events\\MaintenanceModeDisabled": [
+                        [
+                            "Capell\\HtmlCache\\Listeners\\RemoveCopiesLeftByMaintenance",
+                            "handle"
                         ]
                     ],
                     "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
@@ -2882,6 +2844,13 @@
                             []
                         ]
                     ],
+                    "eloquent.updated: Capell\\Core\\Models\\CapellExtension": [
+                        [
+                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
+                            "static Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\CapellExtension $extension):void source=4b0ad58f003c494b835f5e12a4b90a94",
+                            []
+                        ]
+                    ],
                     "eloquent.updated: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
@@ -2907,12 +2876,12 @@
                     ],
                     "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
                         {
-                            "after": null,
-                            "before": [
+                            "after": [
                                 "<vendor>/spatie/laravel-ray/src/Watchers/HttpClientWatcher.php",
                                 "Spatie\\LaravelRay\\Watchers\\HttpClientWatcher(Illuminate\\Http\\Client\\Events\\ResponseReceived $event): bound=Spatie\\LaravelRay\\Watchers\\HttpClientWatcher",
                                 []
                             ],
+                            "before": null,
                             "entry": [
                                 "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
                                 "record"
@@ -2940,11 +2909,9 @@
                         {
                             "after": null,
                             "before": [
-                                "<vendor>/spatie/laravel-activitylog/src/Traits/LogsActivity.php",
-                                "Capell\\Core\\Models\\Page(Illuminate\\Database\\Eloquent\\Model $model):",
-                                {
-                                    "eventName": "deleted"
-                                }
+                                "<package:core>/src/Models/Concerns/HasPublishDates.php",
+                                "static Capell\\Core\\Models\\Page(Illuminate\\Database\\Eloquent\\Model $record):void",
+                                []
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
@@ -3027,12 +2994,14 @@
                     "aliases": {
                         "frontend.cache": "Capell\\HtmlCache\\Http\\Middleware\\HtmlCacheMiddleware",
                         "frontend.model_events": "Capell\\HtmlCache\\Http\\Middleware\\EnsureModelEventsRegistered",
+                        "frontend.model_events_start": "Capell\\HtmlCache\\Http\\Middleware\\StartModelEvents",
                         "frontend.no_session_cookies_on_cache": "Capell\\HtmlCache\\Http\\Middleware\\PreventSessionCookieOnCacheableRequests"
                     },
                     "groups": {
                         "capell-frontend": [
                             "frontend.no_session_cookies_on_cache",
                             "frontend.cache",
+                            "frontend.model_events_start",
                             "frontend.model_events"
                         ]
                     }
@@ -3049,6 +3018,11 @@
                                 "after": "web",
                                 "before": "frontend.maintenance",
                                 "entry": "frontend.cache"
+                            },
+                            {
+                                "after": "web",
+                                "before": "frontend.maintenance",
+                                "entry": "frontend.model_events_start"
                             },
                             {
                                 "after": "frontend.anonymous_cacheable_render",
@@ -3144,6 +3118,14 @@
                     ],
                     [
                         "frontend-route-middleware",
+                        "frontend-middleware:frontend.model_events_start",
+                        "frontend.model_events_start",
+                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
+                        "frontend",
+                        "context"
+                    ],
+                    [
+                        "frontend-route-middleware",
                         "frontend-middleware:frontend.model_events",
                         "frontend.model_events",
                         "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
@@ -3208,6 +3190,11 @@
                             "frontend-route-middleware",
                             "frontend-middleware:frontend.cache",
                             "frontend.cache"
+                        ],
+                        [
+                            "frontend-route-middleware",
+                            "frontend-middleware:frontend.model_events_start",
+                            "frontend.model_events_start"
                         ],
                         [
                             "frontend-route-middleware",
@@ -3315,6 +3302,7 @@
                         "middleware": [
                             "frontend.no_session_cookies_on_cache",
                             "frontend.cache",
+                            "frontend.model_events_start",
                             "frontend.model_events"
                         ]
                     }
@@ -3414,6 +3402,9 @@
                     "capell.runtime-refresh.warmer": [
                         "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
+                    "capell.upgrade-tasks": [
+                        "Capell\\HtmlCache\\Support\\Upgrade\\StoredPagesWaitForMaintenanceUpgradeTask"
+                    ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
                         "Capell\\HtmlCache\\Observers\\HtmlCacheModelInvalidationObserver"
@@ -3450,6 +3441,9 @@
                     "capell.runtime-refresh.warmer": [
                         "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
+                    "capell.upgrade-tasks": [
+                        "Capell\\HtmlCache\\Support\\Upgrade\\StoredPagesWaitForMaintenanceUpgradeTask"
+                    ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
                         "Capell\\HtmlCache\\Observers\\HtmlCacheModelInvalidationObserver"
@@ -3461,36 +3455,6 @@
             },
             "uninstalledSurfaces": {
                 "bindings": {
-                    "Capell\\Admin\\Contracts\\Cache\\StaticSiteGenerationDispatcher": {
-                        "concrete": [
-                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
-                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
-                            {
-                                "abstract": "Capell\\Admin\\Contracts\\Cache\\StaticSiteGenerationDispatcher",
-                                "concrete": "Capell\\HtmlCache\\Support\\Admin\\HtmlCacheStaticSiteGenerationDispatcher"
-                            }
-                        ],
-                        "shared": true
-                    },
-                    "Capell\\Frontend\\Contracts\\FrontendOutputCacheInvalidator": {
-                        "concrete": [
-                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
-                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
-                            {
-                                "abstract": "Capell\\Frontend\\Contracts\\FrontendOutputCacheInvalidator",
-                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\HtmlFrontendOutputCacheInvalidator"
-                            }
-                        ],
-                        "shared": true
-                    },
-                    "Capell\\Frontend\\Contracts\\RenderedModelTracker": {
-                        "concrete": [
-                            "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\Frontend\\Contracts\\RenderedModelTracker bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=c030ee4c203b06cb4fe57df2196412b7",
-                            []
-                        ],
-                        "shared": true
-                    },
                     "Capell\\HtmlCache\\Contracts\\CachePurger": {
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
@@ -3517,6 +3481,17 @@
                             {
                                 "abstract": "Capell\\HtmlCache\\Support\\AccessGate\\ActiveAccessGateAreaResolver",
                                 "concrete": "Capell\\HtmlCache\\Support\\AccessGate\\ActiveAccessGateAreaResolver"
+                            }
+                        ],
+                        "shared": true
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\AnonymousSessionPages"
                             }
                         ],
                         "shared": true
@@ -3969,115 +3944,13 @@
                         "Capell\\HtmlCache\\Providers\\MigrationMetadataServiceProvider"
                     ]
                 },
-                "listeners": {
-                    "Capell\\Core\\Events\\SiteSpecPrivacyRepaired": [
-                        [
-                            "Capell\\HtmlCache\\Listeners\\RemediatePrivateSiteSpecHtmlCache",
-                            "handle"
-                        ]
-                    ],
-                    "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
-                        [
-                            "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
-                            "record"
-                        ]
-                    ]
-                },
-                "listeners-positions": {
-                    "Illuminate\\Http\\Client\\Events\\ResponseReceived": [
-                        {
-                            "after": null,
-                            "before": [
-                                "<vendor>/spatie/laravel-ray/src/Watchers/HttpClientWatcher.php",
-                                "Spatie\\LaravelRay\\Watchers\\HttpClientWatcher(Illuminate\\Http\\Client\\Events\\ResponseReceived $event): bound=Spatie\\LaravelRay\\Watchers\\HttpClientWatcher",
-                                []
-                            ],
-                            "entry": [
-                                "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
-                                "record"
-                            ]
-                        }
-                    ]
-                },
                 "middleware": {
                     "aliases": {
                         "frontend.cache": "Capell\\HtmlCache\\Http\\Middleware\\HtmlCacheMiddleware",
                         "frontend.model_events": "Capell\\HtmlCache\\Http\\Middleware\\EnsureModelEventsRegistered",
+                        "frontend.model_events_start": "Capell\\HtmlCache\\Http\\Middleware\\StartModelEvents",
                         "frontend.no_session_cookies_on_cache": "Capell\\HtmlCache\\Http\\Middleware\\PreventSessionCookieOnCacheableRequests"
-                    },
-                    "groups": {
-                        "capell-frontend": [
-                            "frontend.no_session_cookies_on_cache",
-                            "frontend.cache",
-                            "frontend.model_events"
-                        ]
                     }
-                },
-                "middleware-positions": {
-                    "groups": {
-                        "capell-frontend": [
-                            {
-                                "after": "frontend.language_detect",
-                                "before": "web",
-                                "entry": "frontend.no_session_cookies_on_cache"
-                            },
-                            {
-                                "after": "web",
-                                "before": "frontend.maintenance",
-                                "entry": "frontend.cache"
-                            },
-                            {
-                                "after": "frontend.anonymous_cacheable_render",
-                                "before": null,
-                                "entry": "frontend.model_events"
-                            }
-                        ]
-                    }
-                },
-                "receipt-emissions": [
-                    [
-                        "frontend-route-middleware",
-                        "frontend-middleware:frontend.no_session_cookies_on_cache",
-                        "frontend.no_session_cookies_on_cache",
-                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
-                        "frontend",
-                        "context"
-                    ],
-                    [
-                        "frontend-route-middleware",
-                        "frontend-middleware:frontend.cache",
-                        "frontend.cache",
-                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
-                        "frontend",
-                        "context"
-                    ],
-                    [
-                        "frontend-route-middleware",
-                        "frontend-middleware:frontend.model_events",
-                        "frontend.model_events",
-                        "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
-                        "frontend",
-                        "context"
-                    ]
-                ],
-                "receipts": {
-                    "frontend-route-middleware": [
-                        [
-                            "frontend-route-middleware",
-                            "frontend-middleware:frontend.no_session_cookies_on_cache",
-                            "frontend.no_session_cookies_on_cache"
-                        ],
-                        [
-                            "frontend-route-middleware",
-                            "frontend-middleware:frontend.cache",
-                            "frontend.cache"
-                        ],
-                        [
-                            "frontend-route-middleware",
-                            "frontend-middleware:frontend.model_events",
-                            "frontend.model_events"
-                        ]
-                    ]
                 },
                 "registries": {
                     "Capell\\Core\\Support\\Migration\\MigrationRootRegistry": {
@@ -4097,21 +3970,11 @@
                                 }
                             ]
                         }
-                    },
-                    "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry": {
-                        "middleware": [
-                            "frontend.no_session_cookies_on_cache",
-                            "frontend.cache",
-                            "frontend.model_events"
-                        ]
                     }
                 },
                 "tagged-consumers": {
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
-                    ],
-                    "capell.runtime-refresh.warmer": [
-                        "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
@@ -4121,9 +3984,6 @@
                 "tags": {
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
-                    ],
-                    "capell.runtime-refresh.warmer": [
-                        "Capell\\HtmlCache\\Support\\Warm\\WarmEveryPublicPage"
                     ],
                     "octane.resettable": [
                         "Capell\\HtmlCache\\Support\\StaticSite\\StaticSiteRequestObserver",
@@ -4148,6 +4008,14 @@
                     "frontend-route-middleware",
                     "frontend-middleware:frontend.cache",
                     "frontend.cache",
+                    "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
+                    "frontend",
+                    "context"
+                ],
+                [
+                    "frontend-route-middleware",
+                    "frontend-middleware:frontend.model_events_start",
+                    "frontend.model_events_start",
                     "Capell\\Frontend\\Support\\Routing\\FrontendRouteMiddlewareRegistry",
                     "frontend",
                     "context"

@@ -6,6 +6,7 @@ namespace Capell\HtmlCache\Filament\Resources\CachedModelUrls;
 
 use BackedEnum;
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Contracts\Permissions\UserAccess;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\HtmlCache\Filament\Resources\CachedModelUrls\Pages\ListCachedModelUrls;
 use Capell\HtmlCache\Filament\Resources\CachedModelUrls\Tables\CachedModelUrlsTable;
@@ -118,7 +119,7 @@ final class CachedModelUrlResource extends Resource
         }
 
         try {
-            return $actor->hasPermissionTo(HtmlCachePermission::ViewCachedModelUrls->value) === true;
+            return resolve(UserAccess::class)->hasPermission($actor, HtmlCachePermission::ViewCachedModelUrls->value);
         } catch (PermissionDoesNotExist) {
             return false;
         }

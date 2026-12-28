@@ -205,6 +205,31 @@ it('builds HTML Cache overview and URL rows from scoped cache data', function ()
         ->and($lastRow['last_hit'])->not->toBe(__('capell-html-cache::dashboard.not_tracked'));
 });
 
+// A guard that needs PostgreSQL: it puts an empty date first, and the others last. scripts/verify-postgresql.sh runs it there.
+it('lists a cached address nobody has asked for after the ones visitors use', function (): void {
+    $language = Language::factory()->create();
+    $site = Site::factory()->language($language)->create();
+    test()->actingAs(createHtmlCacheDashboardFilamentWidgetUser(collect([$site->getKey()])));
+
+    foreach (['/never' => null, '/older' => now()->subDay(), '/newest' => now()->subHour()] as $path => $lastHitAt) {
+        CachedModelUrl::query()->create([
+            'url' => 'https://example.com' . $path,
+            'url_hash' => hash('sha256', $path),
+            'path' => $path,
+            'site_id' => $site->getKey(),
+            'language_id' => $language->getKey(),
+            'cacheable_type' => Page::class,
+            'cacheable_id' => 1,
+            'cached_at' => now(),
+            'last_seen_at' => now(),
+            'last_hit_at' => $lastHitAt,
+        ]);
+    }
+
+    expect(BuildHtmlCacheUrlRowsAction::run('cached', 2)->pluck('url')->all())
+        ->toBe(['https://example.com/newest', 'https://example.com/older']);
+});
+
 it('builds stale queue rows with translated states from scoped rows', function (): void {
     $site = Site::factory()->create();
     $hiddenSite = Site::factory()->create();

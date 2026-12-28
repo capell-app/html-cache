@@ -6,6 +6,7 @@ namespace Capell\HtmlCache\Support;
 
 use Capell\Admin\Support\SiteScope;
 use Capell\Core\Contracts\Pageable;
+use Capell\Core\Contracts\Permissions\UserAccess;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
@@ -202,12 +203,8 @@ final class HtmlCacheAuthorization
 
     private static function holds(Authenticatable $actor, HtmlCachePermission $permission): bool
     {
-        if (! method_exists($actor, 'hasPermissionTo')) {
-            return false;
-        }
-
         try {
-            return $actor->hasPermissionTo($permission->value) === true;
+            return resolve(UserAccess::class)->hasPermission($actor, $permission->value);
         } catch (PermissionDoesNotExist) {
             return false;
         }

@@ -12,11 +12,13 @@ use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Models\Translation;
 use Capell\HtmlCache\Data\HtmlCacheWithdrawalData;
+use Capell\HtmlCache\Enums\HtmlCacheEligibilityReason;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCacheDependencyTracking;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
+use Capell\HtmlCache\Support\Cache\PublicReadDiskCopyPolicy;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -168,6 +170,12 @@ final class WithdrawCachedUrlsForModelAction
         // fence only withdraws them once their queued registration finally runs.
         if (config('capell-html-cache.model_event_registration_mode') === 'async') {
             return 'queued dependency registration may not have recorded every cached page yet';
+        }
+
+        // While a gate is still to open or close on any site, open pages go to browsers and
+        // CDNs without a file or a record here, so an empty index does not prove that none is kept.
+        if (PublicReadDiskCopyPolicy::rejectionReason(PublicReadDiskCopyPolicy::freshStamp(null)) instanceof HtmlCacheEligibilityReason) {
+            return 'a CDN may keep pages that are not recorded while an access rule is still to change';
         }
 
         $modelClass = Relation::getMorphedModel($morphClass) ?? $morphClass;

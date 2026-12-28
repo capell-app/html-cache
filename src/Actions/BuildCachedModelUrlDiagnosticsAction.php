@@ -29,10 +29,12 @@ final class BuildCachedModelUrlDiagnosticsAction
         $query = $this->scopedCachedUrlsQuery($siteId);
         $total = (clone $query)->count();
 
+        // How many pages are tracked is a count, not a fault: neither none nor many asks
+        // anything of the owner. Site health lists 'note' in its closed part.
         if ($total === 0) {
             return [
                 new DiagnosticCheckData(
-                    status: 'amber',
+                    status: 'note',
                     label: (string) __('capell-html-cache::admin.tracked_cached_urls'),
                     detail: (string) __('capell-html-cache::admin.no_cached_model_urls_tracked'),
                 ),
@@ -41,7 +43,7 @@ final class BuildCachedModelUrlDiagnosticsAction
 
         return [
             new DiagnosticCheckData(
-                status: $total > $limit ? 'amber' : 'green',
+                status: 'green',
                 label: (string) __('capell-html-cache::admin.tracked_cached_urls'),
                 detail: (string) __('capell-html-cache::admin.cached_model_urls_summary', [
                     'shown' => min($total, $limit),

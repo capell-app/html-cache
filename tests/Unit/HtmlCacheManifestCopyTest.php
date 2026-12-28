@@ -106,6 +106,7 @@ it('declares shipped html cache extension contributions instead of deferring the
         ->and($routes['routes'] ?? null)->toBe(collect(Arr::wrap(data_get($security, 'publicSurface.routeNames', [])))->map(static fn (mixed $name): string => preg_replace('/^[A-Z|]+ \S+ \((.+)\)$/', '$1', is_string($name) ? $name : '') ?? '')->all())
         ->and($routes['middlewareAliases'] ?? null)->toContain(
             'frontend.cache',
+            'frontend.model_events_start',
             'frontend.model_events',
             'frontend.no_session_cookies_on_cache',
         )

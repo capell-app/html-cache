@@ -8,6 +8,7 @@ use Capell\Admin\Contracts\Extenders\SiteHeaderActionExtender;
 use Capell\Admin\Enums\ResourceEnum;
 use Capell\Admin\Support\AdminSurfaceLookup;
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Contracts\Permissions\UserAccess;
 use Capell\Core\Enums\PageTypeEnum;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\Site;
@@ -78,7 +79,7 @@ class MaintenanceSiteHeaderActionExtender implements SiteHeaderActionExtender
         }
 
         try {
-            return $actor->hasPermissionTo(HtmlCachePermission::ManageMaintenance->value) === true;
+            return resolve(UserAccess::class)->hasPermission($actor, HtmlCachePermission::ManageMaintenance->value);
         } catch (PermissionDoesNotExist) {
             return false;
         }

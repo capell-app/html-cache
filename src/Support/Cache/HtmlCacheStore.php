@@ -30,6 +30,14 @@ final class HtmlCacheStore
      */
     public const array STATIC_ARTEFACT_DIRECTORIES = ['error', 'maintenance'];
 
+    /** The top-level directories this package and the static page manifests write: one per origin, port and page kind. */
+    private const string STORED_COPY_DIRECTORY = '/^(?:https?\..+|~port-\d+|error|maintenance)$/D';
+
+    /** What Core's lockdown leaves in the page cache it serves, and how it names the live one it moved aside. */
+    private const string LOCKDOWN_MARKER = '.capell-lockdown-cache.json';
+
+    private const string LOCKDOWN_PRESERVED_SUFFIX = '.capell-live-';
+
     private readonly Filesystem $disk;
 
     private ?NativeFilesystem $pageFilesystem = null;
@@ -103,9 +111,13 @@ final class HtmlCacheStore
         );
     }
 
-    public function deletePage(string $file, ?string $domainDirectory = null): bool
+    /** @param  bool  $prefenced  true when the caller already fenced the whole site; see HtmlCachePublicationGuard::withdrawFenced() */
+    public function deletePage(string $file, ?string $domainDirectory = null, bool $prefenced = false): bool
     {
-        return resolve(HtmlCachePublicationGuard::class)->invalidate(fn (): bool => $this->deletePageFiles($file, $domainDirectory));
+        $publication = resolve(HtmlCachePublicationGuard::class);
+        $delete = fn (): bool => $this->deletePageFiles($file, $domainDirectory);
+
+        return $prefenced ? $publication->withdrawFenced($delete) : $publication->invalidate($delete);
     }
 
     /**
@@ -371,6 +383,80 @@ final class HtmlCacheStore
     public function deleteAll(): HtmlCacheClearResult
     {
         return resolve(HtmlCachePublicationGuard::class)->invalidate($this->deleteAllFiles(...));
+    }
+
+    /** Whether anything this package stored is still where a web server can read it. */
+    public function hasStoredCopies(bool $withMaintenancePages = true): bool
+    {
+        return $this->storedCopyDirectories($withMaintenancePages) !== [];
+    }
+
+    /**
+     * Removes what deleteAll() removes and the stored error and maintenance
+     * pages it keeps, together with the live copies a lockdown moved aside and
+     * would put back. Only directories this package writes are touched, because
+     * a site that never used it may keep something else in the same folder.
+     */
+    public function deleteStoredCopies(bool $withMaintenancePages = true): HtmlCacheClearResult
+    {
+        return resolve(HtmlCachePublicationGuard::class)->invalidate(function () use ($withMaintenancePages): HtmlCacheClearResult {
+            $deleted = [];
+            $failed = [];
+
+            foreach ($this->storedCopyDirectories($withMaintenancePages) as $directory) {
+                try {
+                    HtmlCacheFilesystem::assertContainedPath($this->diskPath($directory), $this->root());
+                    $this->disk->deleteDirectory($directory) ? $deleted[] = $directory : $failed[] = $this->diskPath($directory);
+                } catch (Throwable $throwable) {
+                    $failed[] = sprintf('%s (%s)', $this->diskPath($directory), $throwable->getMessage());
+                }
+            }
+
+            foreach ($this->lockdownPreservedDirectories() as $directory) {
+                File::deleteDirectory($directory, preserve: is_link($directory));
+                $left = is_link($directory) ? ! File::isEmptyDirectory($directory) : is_dir($directory);
+                $left ? $failed[] = $directory : $deleted[] = basename($directory);
+            }
+
+            return new HtmlCacheClearResult(deletedDirectories: $deleted, failedDirectories: $failed);
+        });
+    }
+
+    /**
+     * Read natively and one level deep: this runs after every request while
+     * the extension is off.
+     *
+     * @return list<string>
+     */
+    private function storedCopyDirectories(bool $withMaintenancePages): array
+    {
+        $root = $this->root();
+        $entries = is_dir($root) ? scandir($root) : false;
+
+        // During a lockdown the folder holds the lockdown page at every address, not stored copies.
+        if ($entries === false || in_array(self::LOCKDOWN_MARKER, $entries, true)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            $entries,
+            static fn (string $entry): bool => preg_match(self::STORED_COPY_DIRECTORY, $entry) === 1
+                && ($withMaintenancePages || $entry !== 'maintenance')
+                && is_dir($root . '/' . $entry),
+        ));
+    }
+
+    /** @return list<string> */
+    private function lockdownPreservedDirectories(): array
+    {
+        // Core moves the configured path, which may be a link to the resolved root.
+        $root = rtrim($this->disk->path(''), '/');
+        $entries = is_dir(dirname($root)) ? scandir(dirname($root)) : false;
+
+        return array_values(array_filter(
+            array_map(static fn (string $entry): string => dirname($root) . '/' . $entry, $entries === false ? [] : $entries),
+            static fn (string $path): bool => str_starts_with($path, $root . self::LOCKDOWN_PRESERVED_SUFFIX) && is_dir($path),
+        ));
     }
 
     private function deletePageFiles(string $file, ?string $domainDirectory): bool

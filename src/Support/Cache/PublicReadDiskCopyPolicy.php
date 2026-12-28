@@ -18,7 +18,10 @@ use Carbon\CarbonImmutable;
  * Such a copy is never checked again, so it is written only while the rules
  * can be read and no access transition is scheduled (no valid_until). A page
  * whose rules change at a known moment is served through Laravel, which
- * checks the stamp on every request. The scheduled withdrawal job is cleanup
+ * checks the stamp on every request. Such a page may still go out to browsers
+ * and shared caches, whose copies end by themselves: the middleware sends it
+ * with a lifetime that is over before the moment
+ * (HtmlCachePublicationGuard::publicUntil()). The scheduled withdrawal job is cleanup
  * only: no disk copy ever depends on it, on the queue or on a worker's clock.
  * The write-time check is Core's PublishPublicArtefactAction, which every
  * disk copy is written through.
@@ -57,6 +60,12 @@ final class PublicReadDiskCopyPolicy
     public static function stamp(?int $siteId = null): ?PublicReadStampData
     {
         return resolve(PublicReadEligibilityState::class)->stamp($siteId ?? self::siteId());
+    }
+
+    /** Like stamp(), read again instead of from this request's copy. */
+    public static function freshStamp(?int $siteId): ?PublicReadStampData
+    {
+        return resolve(PublicReadEligibilityState::class)->freshStamp($siteId);
     }
 
     /** The site of the page being served, when it has one. */

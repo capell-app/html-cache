@@ -9,7 +9,9 @@ use Capell\HtmlCache\Exceptions\StaleCachedUrlClaimSupersededException;
 use Capell\HtmlCache\Exceptions\StaleCachedUrlNotApplicableException;
 use Capell\HtmlCache\Models\StaleCachedUrl;
 use Capell\HtmlCache\Support\Cache\OriginRefreshLock;
+use Capell\HtmlCache\Support\StaticSite\PageDrawScope;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsJob;
@@ -25,6 +27,9 @@ final class ProcessStaleHtmlCacheAction
     use AsFake;
     use AsJob;
     use AsObject;
+
+    /** Laravel's own signal to queue workers, given each time an extension is switched. */
+    private const string RESTART_SIGNAL = 'illuminate:queue:restart';
 
     public function asJob(?int $limit = null, bool $suppressInlineEdgePurge = false): void
     {
@@ -48,6 +53,8 @@ final class ProcessStaleHtmlCacheAction
 
     public function handle(?int $limit = null, bool $suppressInlineEdgePurge = false): StaleHtmlCacheProcessResultData
     {
+        $startedUnder = Cache::get(self::RESTART_SIGNAL);
+
         PruneHtmlCacheMetadataAction::run();
 
         $batchSize = max(1, $limit ?? $this->configuredBatchSize(config('capell-html-cache.invalidation.batch_size', 100)));
@@ -67,6 +74,12 @@ final class ProcessStaleHtmlCacheAction
             foreach ($candidates as $staleCachedUrl) {
                 if (isset($deferredIds[$staleCachedUrl->id])) {
                     continue;
+                }
+
+                // This process still has the extensions as they were when it began. The rest stays pending
+                // for the next scheduled run, which starts afresh.
+                if (Cache::get(self::RESTART_SIGNAL) !== $startedUnder) {
+                    break 2;
                 }
 
                 // A caller that holds the origin refresh lock keeps it alive while it
@@ -105,6 +118,11 @@ final class ProcessStaleHtmlCacheAction
 
                     $result->attempted++;
                     $this->processStaleCachedUrl($staleCachedUrl, $suppressInlineEdgePurge, $result);
+
+                    // Drawn while the switch was made: the next visit draws it as it is now.
+                    if (Cache::get(self::RESTART_SIGNAL) !== $startedUnder) {
+                        ClearCachedUrlAction::run($staleCachedUrl->url, $staleCachedUrl->loadMissing('siteDomain')->siteDomain);
+                    }
                 } finally {
                     if ($admission !== null) {
                         $lock->release($admission);
@@ -163,7 +181,9 @@ final class ProcessStaleHtmlCacheAction
         $staleCachedUrl->refresh();
 
         try {
-            RefreshCachedUrlAtomicallyAction::run($staleCachedUrl, $suppressInlineEdgePurge);
+            PageDrawScope::during(static function () use ($staleCachedUrl, $suppressInlineEdgePurge): void {
+                RefreshCachedUrlAtomicallyAction::run($staleCachedUrl, $suppressInlineEdgePurge);
+            });
 
             $completed = $this->completeClaim($staleCachedUrl, [
                 'status' => StaleCachedUrl::STATUS_PROCESSED,

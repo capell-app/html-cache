@@ -11,6 +11,9 @@ use Capell\HtmlCache\Actions\BuildAnonymousHtmlCacheEligibilityReportAction;
 use Capell\HtmlCache\Actions\BuildHtmlCacheEligibilityReportAction;
 use Capell\HtmlCache\Data\HtmlCacheEligibilityReportData;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
+use Capell\HtmlCache\Support\Cache\CacheableResponseCookieStripper;
+use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
+use Capell\HtmlCache\Support\MorphToInstalledType;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
@@ -24,7 +27,8 @@ final class DiagnoseHtmlCacheCommand extends Command
     protected $signature = 'capell:html-cache:diagnose
         {url? : Absolute URL or path to inspect}
         {--site= : Optional site id used to resolve a PageUrl row for diagnostics}
-        {--render : Render the URL through the current Laravel kernel and inspect the real response}
+        {--render : Draw the page as a visit would and inspect the real response; this is the default}
+        {--no-render : Check only the address and the settings, without drawing the page}
         {--json : Output the report as JSON}';
 
     public function handle(): int
@@ -35,7 +39,9 @@ final class DiagnoseHtmlCacheCommand extends Command
 
         $pageUrl = $this->pageUrl($request);
 
-        if ($this->option('render') === true) {
+        $drawsPage = $this->drawsPage();
+
+        if ($drawsPage) {
             $rendered = $this->renderResponseAndBuildReport($request, $pageUrl);
             $response = $rendered['response'];
             $report = $rendered['report'];
@@ -47,6 +53,7 @@ final class DiagnoseHtmlCacheCommand extends Command
         if ($this->option('json') === true) {
             $this->line(json_encode([
                 ...$report->toArray(),
+                'page_drawn' => $drawsPage,
                 'page_url' => $pageUrl?->only(['id', 'site_id', 'language_id', 'url', 'type', 'status', 'pageable_type', 'pageable_id']),
                 'response' => $response instanceof Response ? $this->responseMetadata($response) : null,
             ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
@@ -56,7 +63,9 @@ final class DiagnoseHtmlCacheCommand extends Command
 
         $rows = [
             ['URL', $report->url],
-            ['Eligible', $report->eligible ? 'yes' : 'no'],
+            ['Checked', $drawsPage ? 'the page, drawn as an anonymous visit' : 'the address and the settings only; the page was not drawn'],
+            // Only the drawn page shows what a package printed on it, so without it a "yes" would be a guess.
+            ['Eligible', $report->eligible ? ($drawsPage ? 'yes' : 'not known until the page is drawn') : 'no'],
             ['Reasons', $report->reasonCodes() === [] ? 'none' : implode(', ', $report->reasonCodes())],
             ['Blocking packages', $report->blockingPackages === [] ? 'none' : implode(', ', $report->blockingPackages)],
             ['Cache tags', $report->cacheTags === [] ? 'none' : implode(', ', $report->cacheTags)],
@@ -64,7 +73,7 @@ final class DiagnoseHtmlCacheCommand extends Command
             ['Stale', $report->stale ? 'yes' : 'no'],
             ['Last cached at', $report->lastCachedAt ?? 'never'],
             ['Last sampled render (ms)', $report->requestMetrics?->lastRenderMilliseconds !== null ? (string) Number::format($report->requestMetrics->lastRenderMilliseconds, precision: 2, locale: app()->getLocale()) : 'not observed'],
-            ['Estimated origin hit rate', $report->requestMetrics?->hitRate !== null ? (string) Number::format($report->requestMetrics->hitRate, precision: 2, locale: app()->getLocale()) . '%' : 'not observed'],
+            ['Estimated origin hit rate', $report->requestMetrics?->hitRate !== null ? Number::format($report->requestMetrics->hitRate, precision: 2, locale: app()->getLocale()) . '%' : 'not observed'],
             ['Observations since', $report->requestMetrics === null ? 'not observed' : $report->requestMetrics->observedSince],
         ];
 
@@ -98,6 +107,7 @@ final class DiagnoseHtmlCacheCommand extends Command
             $kernel = resolve(HttpKernel::class);
             $response = $kernel->handle($request);
             $kernel->terminate($request, $response);
+            $response = $this->withoutCookiesAVisitWouldLose($response);
 
             // The report must inspect contributions recorded on the synthetic
             // request before the original request is restored below.
@@ -111,6 +121,28 @@ final class DiagnoseHtmlCacheCommand extends Command
             config()->set('capell-html-cache.enabled', $cacheEnabled);
             app()->instance('request', $previousRequest);
         }
+    }
+
+    /**
+     * Started from an admin page, the command shares that person's request: drawing the page there would sign them in
+     * to the visit and disturb their session. So it draws by itself only on a real console.
+     */
+    private function drawsPage(): bool
+    {
+        return $this->option('render') === true
+            || ($this->option('no-render') !== true && app()->runningInConsole());
+    }
+
+    /**
+     * The page cache takes Laravel's session and token cookies off a page before it judges it, unless a package keeps
+     * the page private. They are taken off here too, or every storable page would be reported as setting a cookie.
+     */
+    private function withoutCookiesAVisitWouldLose(Response $response): Response
+    {
+        return in_array($response->getStatusCode(), [Response::HTTP_OK, Response::HTTP_NOT_FOUND], true)
+            && resolve(ExtensionCacheSafetyResolver::class)->isPublicCacheSafe()
+            ? CacheableResponseCookieStripper::strip($response)
+            : $response;
     }
 
     /** @return array{status: int, cache_control: string, vary: string, set_cookie_count: int, surrogate_key: string, cache_tag: string} */
@@ -153,14 +185,23 @@ final class DiagnoseHtmlCacheCommand extends Command
 
         // Match public routing: retired redirects and another site's URLs are not this page.
         $pageUrl = PageUrl::query()
-            ->with('pageable')
             ->where('site_id', $siteDomain->site_id)
             ->where('language_id', $siteDomain->language_id)
             ->where('url', '/' . trim($resolved[1], '/'))
             ->enabled()
             ->first();
-        $pageUrl?->setRelation('siteDomain', $siteDomain);
 
-        return $pageUrl;
+        if (! $pageUrl instanceof PageUrl) {
+            return null;
+        }
+
+        $pageUrl->setRelation('siteDomain', $siteDomain);
+
+        // An uninstalled extension leaves its addresses behind. Its type has no class to load, so the address has no page.
+        if (is_string($pageUrl->pageable_type) && ! MorphToInstalledType::isInstalled($pageUrl->pageable_type)) {
+            $pageUrl->setRelation('pageable', null);
+        }
+
+        return $pageUrl->loadMissing('pageable');
     }
 }

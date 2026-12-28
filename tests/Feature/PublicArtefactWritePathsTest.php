@@ -42,6 +42,7 @@ const PUBLIC_ARTEFACT_NON_HTML_WRITES = [
     'Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard::rotate' => 'the generation token in the lock file',
     'Capell\HtmlCache\Actions\RenderCoalescedHtmlCacheMissAction::acquire' => 'touches the render lock beside the guard lock file to record its last use',
     // Probes and bookkeeping that never hold rendered HTML.
+    'Capell\HtmlCache\Support\Cache\PublicFilesNote::write' => 'a JSON note below storage that names the directories Core deletes after composer remove',
     'Capell\HtmlCache\Health\HtmlCacheHealthCheck::isPageCacheDiskWritable' => 'a writability probe file, deleted at once',
     'Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgePendingQueue::*' => 'edge purge bookkeeping in the cache store',
     'Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgeRateGovernor::*' => 'edge purge rate state in the cache store',

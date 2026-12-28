@@ -24,6 +24,7 @@ enum HtmlCacheEligibilityReason: string
     case UnsafePublicOutput = 'unsafe_public_output';
     case BakedSessionToken = 'baked_session_token';
     case BakedSessionTokenInspectorUnavailable = 'baked_session_token_inspector_unavailable';
+    case LivewireRuntimeMissing = 'livewire_runtime_missing';
     case NonHtmlResponse = 'non_html_response';
     case UncacheableResponseStatus = 'uncacheable_response_status';
     case ResponseNoStore = 'response_no_store';
@@ -31,7 +32,6 @@ enum HtmlCacheEligibilityReason: string
     case ResponseNoCache = 'response_no_cache';
     case ResponseSetsCookie = 'response_sets_cookie';
     case UnsupportedVaryHeader = 'unsupported_vary_header';
-    case FrontendContextNotCacheable = 'frontend_context_not_cacheable';
     case PackageCacheBlocking = 'package_cache_blocking';
     case PackageSensitiveOutput = 'package_sensitive_output';
     case StaleClaimInvalid = 'stale_claim_invalid';
@@ -39,6 +39,7 @@ enum HtmlCacheEligibilityReason: string
     case RedirectUrl = 'redirect_url';
     case UnpublishedPage = 'unpublished_page';
     case PublicReadTimeBounded = 'public_read_time_bounded';
+    case AccessGated = 'access_gated';
 
     public static function acceptsRefreshStatus(int $responseStatus): bool
     {
@@ -64,6 +65,7 @@ enum HtmlCacheEligibilityReason: string
             self::ConfiguredBypassRule,
             self::PackageCacheBlocking,
             self::PackageSensitiveOutput,
+            self::AccessGated,
             self::RedirectUrl => true,
             default => false,
         };

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Actions;
 
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Actions\ResolvePublicPageableMorphTypesAction;
 use Capell\Core\Models\Blueprint;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
@@ -36,7 +37,8 @@ final class BuildUncachedPagesAction
         $query = SiteScope::applyForCurrentActor(PageUrl::query(), denyWhenMissingActor: true)
             ->enabled()
             ->whereHas('site', fn (Builder $site): Builder => $site->enabled())
-            ->whereHas('pageable', fn (Builder $page): Builder => $page
+            // The types are named, because an uninstalled extension leaves its addresses behind and its type has no class.
+            ->whereHasMorph('pageable', ResolvePublicPageableMorphTypesAction::run(), fn (Builder $page): Builder => $page
                 ->whereIn('blueprint_id', Blueprint::query()->enabled()->accessible()->select('id')))
             ->with(['site.siteDomains', 'pageable'])
             ->orderBy('id');

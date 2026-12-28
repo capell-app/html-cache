@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Support\Maintenance;
 
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Contracts\Permissions\UserAccess;
 use Capell\Core\Models\Site;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -28,12 +29,8 @@ final class MaintenanceCachePermissions
             return true;
         }
 
-        if (! method_exists($actor, 'hasPermissionTo')) {
-            return false;
-        }
-
         try {
-            return $actor->hasPermissionTo(HtmlCachePermission::ManageMaintenance->value) === true;
+            return resolve(UserAccess::class)->hasPermission($actor, HtmlCachePermission::ManageMaintenance->value);
         } catch (PermissionDoesNotExist) {
             return false;
         }

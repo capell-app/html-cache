@@ -215,10 +215,6 @@ final class BuildHtmlCacheEligibilityReportAction
             $reasons[] = $bakedSessionTokenReason;
         }
 
-        if ($response->getStatusCode() !== Response::HTTP_NOT_FOUND && ! $this->frontendContextShouldCache()) {
-            $reasons[] = HtmlCacheEligibilityReason::FrontendContextNotCacheable;
-        }
-
         $pageCacheReason = resolve(PageCache::class)->rejectionReason($request, $response);
 
         if ($pageCacheReason instanceof HtmlCacheEligibilityReason) {
@@ -264,11 +260,6 @@ final class BuildHtmlCacheEligibilityReportAction
         } catch (Throwable) {
             return true;
         }
-    }
-
-    private function frontendContextShouldCache(): bool
-    {
-        return true;
     }
 
     /**

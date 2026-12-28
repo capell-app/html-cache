@@ -30,8 +30,7 @@ final class RecordHtmlCacheRequestObservationAction
                 || $request->headers->has('Authorization') || $request->user() !== null
                 || $request->attributes->get(HtmlCacheMiddleware::SYNTHETIC_RENDER_ATTRIBUTE) === true
                 || $request->attributes->get('access_gate.protected') === true
-                || $response->getStatusCode() !== Response::HTTP_OK
-                || ! str_contains(strtolower((string) $response->headers->get('Content-Type')), 'text/html')) {
+                || ! $this->answersWithThePage($response)) {
                 return;
             }
 
@@ -71,5 +70,15 @@ final class RecordHtmlCacheRequestObservationAction
             // Observations cannot interrupt a public response or cache refresh.
             report($throwable);
         }
+    }
+
+    /** A browser that still holds the page gets a 304, which names no content type. */
+    private function answersWithThePage(Response $response): bool
+    {
+        return match ($response->getStatusCode()) {
+            Response::HTTP_OK => str_contains(strtolower((string) $response->headers->get('Content-Type')), 'text/html'),
+            Response::HTTP_NOT_MODIFIED => $response->headers->get('X-Frontend-Cache') === 'HIT',
+            default => false,
+        };
     }
 }

@@ -12,7 +12,6 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
@@ -44,6 +43,8 @@ final class RecordCachedModelUrlsAction
      */
     private const int WITHDRAWAL_CLOCK_SKEW_SECONDS = 5;
 
+    private const int RECORDS_PER_QUERY = 500;
+
     /**
      * @param  array<string, array<int, int|string>>  $models
      */
@@ -62,27 +63,14 @@ final class RecordCachedModelUrlsAction
         $now = $seenAt?->toImmutable() ?? CarbonImmutable::now();
 
         DB::transaction(function () use ($models, $url, $urlHash, $path, $siteDomain, $now): void {
-            $records = $this->records(
-                models: $models,
-                url: $url,
-                urlHash: $urlHash,
-                path: $path,
-                siteDomain: $siteDomain,
-                seenAt: $now,
-            );
-            $existing = $this->existingRecords($urlHash, $records);
-            $upserts = array_values(array_filter(
-                $records,
-                function (array $record) use ($existing, $now): bool {
-                    $cachedModelUrl = $existing->get($this->recordKey($record));
+            // A large page shows more records than one query may name.
+            foreach (array_chunk($this->records($models, $url, $urlHash, $path, $siteDomain, $now), self::RECORDS_PER_QUERY) as $records) {
+                $upserts = $this->withoutNewerSightings($urlHash, $records, $now);
 
-                    return ! ($cachedModelUrl instanceof CachedModelUrl
-                        && $cachedModelUrl->last_seen_at instanceof CarbonInterface
-                        && $cachedModelUrl->last_seen_at->greaterThan($now));
-                },
-            ));
+                if ($upserts === []) {
+                    continue;
+                }
 
-            if ($upserts !== []) {
                 CachedModelUrl::query()->upsert(
                     $upserts,
                     ['url_hash', 'cacheable_type', 'cacheable_id'],
@@ -171,44 +159,38 @@ final class RecordCachedModelUrlsAction
     }
 
     /**
+     * Leaves out every row that a later render has already noted.
+     *
      * @param  list<CachedModelUrlRecord>  $records
-     * @return Collection<string, CachedModelUrl>
+     * @return list<CachedModelUrlRecord>
      */
-    private function existingRecords(string $urlHash, array $records): Collection
+    private function withoutNewerSightings(string $urlHash, array $records, CarbonImmutable $seenAt): array
     {
-        if ($records === []) {
-            return collect();
+        $idsByType = [];
+        foreach ($records as $record) {
+            $idsByType[$record['cacheable_type']][] = $record['cacheable_id'];
         }
 
-        return CachedModelUrl::query()
+        // One condition per type, never one per record: SQLite refuses a query with 1,000 of them.
+        $existing = CachedModelUrl::query()
             ->where('url_hash', $urlHash)
-            ->where(function (Builder $query) use ($records): void {
-                foreach ($records as $index => $record) {
-                    $constraint = static function (Builder $query) use ($record): void {
-                        $query
-                            ->where('cacheable_type', $record['cacheable_type'])
-                            ->where('cacheable_id', $record['cacheable_id']);
-                    };
-
-                    if ($index === 0) {
-                        $query->where($constraint);
-                    } else {
-                        $query->orWhere($constraint);
-                    }
+            ->where(static function (Builder $query) use ($idsByType): void {
+                foreach ($idsByType as $type => $ids) {
+                    $query->orWhere(static function (Builder $query) use ($type, $ids): void {
+                        $query->where('cacheable_type', $type)->whereIn('cacheable_id', $ids);
+                    });
                 }
             })
             ->get(['cacheable_type', 'cacheable_id', 'last_seen_at'])
-            ->keyBy($this->cachedModelUrlKey(...));
-    }
+            ->keyBy(static fn (CachedModelUrl $row): string => $row->cacheable_type . ':' . $row->cacheable_id);
 
-    /** @param CachedModelUrlRecord $record */
-    private function recordKey(array $record): string
-    {
-        return $record['cacheable_type'] . ':' . $record['cacheable_id'];
-    }
+        return array_values(array_filter(
+            $records,
+            static function (array $record) use ($existing, $seenAt): bool {
+                $lastSeenAt = $existing->get($record['cacheable_type'] . ':' . $record['cacheable_id'])?->last_seen_at;
 
-    private function cachedModelUrlKey(CachedModelUrl $cachedModelUrl): string
-    {
-        return $cachedModelUrl->cacheable_type . ':' . $cachedModelUrl->cacheable_id;
+                return ! ($lastSeenAt instanceof CarbonInterface && $lastSeenAt->greaterThan($seenAt));
+            },
+        ));
     }
 }

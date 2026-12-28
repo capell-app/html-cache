@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Http\Middleware;
 
 use Capell\HtmlCache\Support\Cache\CacheableResponseCookieStripper;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,8 +17,9 @@ final class PreventSessionCookieOnCacheableRequests
         $response = $next($request);
 
         if (
-            ($request->isMethod('GET') || $request->isMethod('HEAD'))
-            && in_array($response->getStatusCode(), [200, 404], true)
+            ! StoredPagesSwitch::extensionIsOff()
+            && ($request->isMethod('GET') || $request->isMethod('HEAD'))
+            && in_array($response->getStatusCode(), [200, 301, 302, 303, 304, 307, 308, 404], true)
             && $this->isPubliclyCacheableResponse($response)
             && ! $this->isPrivateSignedInResponse($request, $response)
         ) {

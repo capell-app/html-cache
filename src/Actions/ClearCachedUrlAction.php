@@ -32,8 +32,10 @@ final class ClearCachedUrlAction
     use AsJob;
     use AsObject;
 
+    private const int ROWS_PER_QUERY = 500;
+
     /**
-     * @param  bool  $prefenced  true only from a targeted withdrawal that already fenced this URL; see HtmlCachePublicationGuard::fence()
+     * @param  bool  $prefenced  true only when the caller already fenced this URL, by itself (HtmlCachePublicationGuard::fence()) or with its whole site
      */
     public function handle(string|CachedModelUrl $url, ?SiteDomain $siteDomain = null, bool $refresh = false, bool $allPorts = false, bool $prefenced = false): bool
     {
@@ -97,7 +99,7 @@ final class ClearCachedUrlAction
         $unresolvedHistoricalOwner = $cachedModelUrls->contains(static fn (CachedModelUrl $row): bool => ! $row->siteDomain instanceof SiteDomain && ($row->site_id !== null || $row->site_domain_id !== null));
         if (! $domainProvided && ($unresolvedHistoricalOwner || ! $siteDomain instanceof SiteDomain)) {
             $this->purgeEdgeCache($cachedModelUrls, $urlString, $prefenced);
-            $cachedModelUrls->each->delete();
+            $this->forget($cachedModelUrls);
 
             return false;
         }
@@ -133,7 +135,7 @@ final class ClearCachedUrlAction
         }
 
         $this->purgeEdgeCache($cachedModelUrls, $urlString, $prefenced);
-        $cachedModelUrls->each->delete();
+        $this->forget($cachedModelUrls);
 
         $domainResolved = $siteDomain instanceof SiteDomain && filled($siteDomain->domain);
         if ($refresh && $domainResolved) {
@@ -141,6 +143,19 @@ final class ClearCachedUrlAction
         }
 
         return $domainResolved;
+    }
+
+    /**
+     * A page notes every record it shows, so one address can have hundreds of
+     * rows. Only the rows read above go: a newer render may have noted more.
+     *
+     * @param  Collection<int, CachedModelUrl>  $cachedModelUrls
+     */
+    private function forget(Collection $cachedModelUrls): void
+    {
+        foreach (array_chunk($cachedModelUrls->modelKeys(), self::ROWS_PER_QUERY) as $keys) {
+            CachedModelUrl::query()->whereKey($keys)->delete();
+        }
     }
 
     /**

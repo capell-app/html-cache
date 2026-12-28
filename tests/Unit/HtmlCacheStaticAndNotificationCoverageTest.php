@@ -111,6 +111,17 @@ function htmlCacheMaintenanceUser(SupportCollection $assignedSiteIds, bool $canM
             return $this->canManageMaintenance;
         }
 
+        // Preparing a site for the first time makes its maintenance page, which is a live page.
+        public function checkPermissionTo(string $permission): bool
+        {
+            return $this->canManageMaintenance;
+        }
+
+        public function hasRole(mixed $roles): bool
+        {
+            return false;
+        }
+
         /** @return SupportCollection<int, int> */
         public function getAssignedSiteIds(): SupportCollection
         {
@@ -379,6 +390,7 @@ it('sends a clear-cache notification when automatic cache clearing is disabled',
     config(['capell-admin.auto_clear_cache' => false]);
     $globalAdmin = CapellUser::factory()->create();
     $globalAdmin->assignRole('super_admin');
+
     test()->actingAs($globalAdmin);
 
     NotifyClearCachedPagesAction::run(collect([$page]));
@@ -817,8 +829,10 @@ it('covers page cache notification trait and page table extension helpers', func
 
     $component->notifyPageCached($page);
     $component->notifyPageCached([$page, 'ignored']);
+
     $globalAdmin = CapellUser::factory()->create();
     $globalAdmin->assignRole('super_admin');
+
     test()->actingAs($globalAdmin);
     $component->refreshPageCache();
     auth()->forgetUser();

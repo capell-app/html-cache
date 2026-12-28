@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Policies;
 
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Contracts\Permissions\UserAccess;
 use Capell\Core\Models\Site;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\HtmlCache\Models\CachedModelUrl;
@@ -20,7 +21,7 @@ final class CachedModelUrlPolicy
         }
 
         try {
-            return $user->checkPermissionTo(HtmlCachePermission::ViewCachedModelUrls->value);
+            return resolve(UserAccess::class)->hasPermission($user, HtmlCachePermission::ViewCachedModelUrls->value);
         } catch (PermissionDoesNotExist) {
             return false;
         }

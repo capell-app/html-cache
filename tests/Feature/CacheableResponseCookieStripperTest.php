@@ -80,6 +80,60 @@ it('strips the configured cookies through the prevent-session-cookie middleware 
     'HEAD' => Symfony\Component\HttpFoundation\Request::METHOD_HEAD,
 ]);
 
+it('strips the configured cookies from the 304 that answers for a stored page', function (string $method): void {
+    config()->set('session.cookie', 'capell_session');
+
+    $response = resolve(PreventSessionCookieOnCacheableRequests::class)->handle(
+        Request::create('https://example.test/about', $method),
+        function (): Response {
+            // A 304 names no content type; shared caches still read its headers into the copy they hold.
+            $response = response('', 304, ['Cache-Control' => 'public, s-maxage=600', 'X-Frontend-Cache' => 'HIT']);
+
+            foreach (CacheableResponseCookieStripper::cookieNamesToStrip() as $cookieName) {
+                $response->headers->setCookie(new Cookie($cookieName, 'stripped'));
+            }
+
+            $response->headers->setCookie(new Cookie('keep_me', 'kept'));
+
+            return $response;
+        },
+    );
+
+    $remainingCookieNames = array_map(
+        static fn (Cookie $cookie): string => $cookie->getName(),
+        $response->headers->getCookies(),
+    );
+
+    expect($remainingCookieNames)->toBe(['keep_me']);
+})->with([
+    'GET' => Symfony\Component\HttpFoundation\Request::METHOD_GET,
+    'HEAD' => Symfony\Component\HttpFoundation\Request::METHOD_HEAD,
+]);
+
+it('strips the configured cookies from a redirect only when outside caches may keep it', function (int $status, string $cacheControl, array $kept): void {
+    config()->set('session.cookie', 'capell_session');
+
+    $response = resolve(PreventSessionCookieOnCacheableRequests::class)->handle(
+        Request::create('https://example.test/old-address'),
+        function () use ($status, $cacheControl): Response {
+            $response = response('', $status, ['Location' => 'https://example.test/about', 'Cache-Control' => $cacheControl]);
+            $response->headers->setCookie(new Cookie('capell_session', 'a-new-session'));
+            $response->headers->setCookie(new Cookie('keep_me', 'kept'));
+
+            return $response;
+        },
+    );
+
+    expect(array_map(static fn (Cookie $cookie): string => $cookie->getName(), $response->headers->getCookies()))->toBe($kept);
+})->with([
+    'moved for good' => [301, 'public, max-age=3600', ['keep_me']],
+    'found' => [302, 'public, s-maxage=600', ['keep_me']],
+    'see other' => [303, 'public, max-age=3600', ['keep_me']],
+    'temporary' => [307, 'public, max-age=3600', ['keep_me']],
+    'permanent' => [308, 'public, max-age=3600', ['keep_me']],
+    'private' => [302, 'private, no-cache', ['capell_session', 'keep_me']],
+]);
+
 it('strips the configured cookies through the html-cache middleware path', function (): void {
     Storage::fake('page_cache');
     config()->set('session.cookie', 'capell_session');

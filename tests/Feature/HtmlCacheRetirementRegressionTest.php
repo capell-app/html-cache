@@ -59,7 +59,11 @@ function retirementRegressionPurgeRegistrations(Closure $operation): int
         assert($transaction instanceof DatabaseTransactionRecord);
         $operation();
 
-        return count($transaction->getCallbacks());
+        // Core refreshes its own caches after the commit too: only the edge purges count here.
+        return count(array_filter(
+            $transaction->getCallbacks(),
+            static fn (callable $callback): bool => new ReflectionFunction(Closure::fromCallable($callback))->getClosureScopeClass()?->getName() === PurgeEdgeCacheAction::class,
+        ));
     });
 }
 

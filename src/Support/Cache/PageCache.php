@@ -257,6 +257,16 @@ final class PageCache
         return $this->readCacheFile($path, $this->allowsCacheMutation($request));
     }
 
+    /** Whether a page or error page is stored for the request, without reading it. It may have expired. */
+    public function hasStoredCopy(Request $request): bool
+    {
+        return array_any(['.html', self::ERROR_EXTENSION], function (string $extension) use ($request): bool {
+            $path = $this->getFileFromRequest($request, $extension);
+
+            return $path !== null && $this->files->exists($path);
+        });
+    }
+
     public function hasCacheFragmentData(Request $request, string $extension = '.html'): bool
     {
         $path = $this->getFileFromRequest($request, $extension);
@@ -425,6 +435,41 @@ final class PageCache
         });
     }
 
+    /** Whether the session holds a flashed message, validation error, old form input or form status. */
+    public function sessionHasUserState(Request $request): bool
+    {
+        if (! $request->hasSession()) {
+            return false;
+        }
+
+        $session = $request->session();
+        if (filled($session->get('_flash.old', []))) {
+            return true;
+        }
+
+        if (filled($session->get('_flash.new', []))) {
+            return true;
+        }
+
+        if ($session->has('errors')) {
+            return true;
+        }
+
+        if ($session->has('_old_input')) {
+            return true;
+        }
+
+        if ($session->has('status')) {
+            return true;
+        }
+
+        if ($session->has('enquiry_status')) {
+            return true;
+        }
+
+        return $session->has('roadmap-status');
+    }
+
     /**
      * Empty the cache root except the Frontend-owned static error and
      * maintenance trees; see HtmlCacheStore::STATIC_ARTEFACT_DIRECTORIES.
@@ -490,22 +535,26 @@ final class PageCache
         $timeToLive = is_numeric($configuredTimeToLive) ? max(0, (int) $configuredTimeToLive) : 3600;
 
         if ($timeToLive > 0 && $this->files->lastModified($path) <= now()->subSeconds($timeToLive)->timestamp) {
-            if (! $allowMutation) {
-                return false;
-            }
-
-            $this->files->delete($path);
-
-            if (str_ends_with($path, '.html')) {
-                $this->assertContainedPath($path . self::FRAGMENT_METADATA_EXTENSION);
-                $this->files->delete($path . self::FRAGMENT_METADATA_EXTENSION);
+            if ($allowMutation) {
+                $this->deleteStoredCopy($path);
             }
 
             return false;
         }
 
         try {
-            return $this->files->get($path);
+            $content = $this->files->get($path);
+
+            // Stored by an earlier release without the script its components need: this visit makes it again.
+            if (LivewireRuntimeInspector::isMissingFrom($content)) {
+                if ($allowMutation) {
+                    $this->deleteStoredCopy($path);
+                }
+
+                return false;
+            }
+
+            return $content;
         } catch (Throwable $throwable) {
             clearstatcache(true, $path);
 
@@ -514,6 +563,16 @@ final class PageCache
             }
 
             throw $throwable;
+        }
+    }
+
+    private function deleteStoredCopy(string $path): void
+    {
+        $this->files->delete($path);
+
+        if (str_ends_with($path, '.html')) {
+            $this->assertContainedPath($path . self::FRAGMENT_METADATA_EXTENSION);
+            $this->files->delete($path . self::FRAGMENT_METADATA_EXTENSION);
         }
     }
 
@@ -706,40 +765,6 @@ final class PageCache
         return $request->headers->has('X-Inertia-Reset');
     }
 
-    private function sessionHasUserState(Request $request): bool
-    {
-        if (! $request->hasSession()) {
-            return false;
-        }
-
-        $session = $request->session();
-        if (filled($session->get('_flash.old', []))) {
-            return true;
-        }
-
-        if (filled($session->get('_flash.new', []))) {
-            return true;
-        }
-
-        if ($session->has('errors')) {
-            return true;
-        }
-
-        if ($session->has('_old_input')) {
-            return true;
-        }
-
-        if ($session->has('status')) {
-            return true;
-        }
-
-        if ($session->has('enquiry_status')) {
-            return true;
-        }
-
-        return $session->has('roadmap-status');
-    }
-
     private function containsUnsafeSharedHtml(Request $request, string $content): bool
     {
         return $this->unsafeSharedHtmlReason($request, $content) instanceof HtmlCacheEligibilityReason;
@@ -759,10 +784,14 @@ final class PageCache
                 return HtmlCacheEligibilityReason::BakedSessionTokenInspectorUnavailable;
             }
 
-            return $inspector->containsBakedCsrfToken($content) ? HtmlCacheEligibilityReason::BakedSessionToken : null;
+            if ($inspector->containsBakedCsrfToken($content)) {
+                return HtmlCacheEligibilityReason::BakedSessionToken;
+            }
         } catch (Throwable) {
             return HtmlCacheEligibilityReason::PublicHtmlInspectionFailed;
         }
+
+        return LivewireRuntimeInspector::isMissingFrom($content) ? HtmlCacheEligibilityReason::LivewireRuntimeMissing : null;
     }
 
     private function hasMatchingSafeInspection(Request $request, string $content): bool

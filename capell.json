@@ -36,6 +36,12 @@
     },
     "contributes": [
         {
+            "type": "permission",
+            "class": "Capell\\HtmlCache\\Manifest\\HtmlCachePermissionsContribution",
+            "permissions": [],
+            "resolver": "permissions"
+        },
+        {
             "type": "admin-resource",
             "label": "Cached pages",
             "class": "Capell\\HtmlCache\\Manifest\\HtmlCacheAdminResourcesContribution",
@@ -84,6 +90,7 @@
             "routes": [],
             "middlewareAliases": [
                 "frontend.cache",
+                "frontend.model_events_start",
                 "frontend.model_events",
                 "frontend.no_session_cookies_on_cache"
             ]
@@ -139,6 +146,9 @@
             "html_cache_request_observations",
             "stale_cached_urls"
         ]
+    },
+    "actions": {
+        "install": "Capell\\HtmlCache\\Actions\\InstallHtmlCachePackageAction"
     },
     "commands": {
         "install": null,

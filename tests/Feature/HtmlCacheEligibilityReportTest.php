@@ -19,6 +19,7 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\AssertableJsonString;
@@ -226,6 +227,7 @@ it('never writes authenticated responses even when authenticated cache reads are
 it('renders the diagnose command as json', function (): void {
     $this->artisan('capell:html-cache:diagnose', [
         'url' => 'https://example.test/about',
+        '--no-render' => true,
         '--json' => true,
     ])
         ->expectsOutputToContain('"url": "https:\\/\\/example.test\\/about"')
@@ -408,6 +410,7 @@ it('keeps real redirect metadata and resolves domain mount paths in diagnostics'
     Artisan::call('capell:html-cache:diagnose', [
         'url' => 'https://mounted.test/marketing/pricing',
         '--site' => $domain->site_id,
+        '--no-render' => true,
         '--json' => true,
     ]);
     $report = AssertableJson::fromAssertableJsonString(new AssertableJsonString(Artisan::output()));
@@ -423,6 +426,7 @@ it('does not attach unrelated CMS records when the requested host cannot resolve
 
     Artisan::call('capell:html-cache:diagnose', [
         'url' => 'https://unmapped.test/pricing',
+        '--no-render' => true,
         '--json' => true,
     ]);
     $report = AssertableJson::fromAssertableJsonString(new AssertableJsonString(Artisan::output()));
@@ -430,4 +434,82 @@ it('does not attach unrelated CMS records when the requested host cannot resolve
     $report->where('page_url', null)
         ->where('reasons', [])
         ->etc();
+});
+
+it('does not call a page eligible when it has not drawn it', function (): void {
+    Artisan::call('capell:html-cache:diagnose', ['url' => 'https://example.test/about', '--no-render' => true]);
+
+    expect(Artisan::output())->toMatch('/Eligible\s+\|\s+not known until the page is drawn/')
+        ->not->toMatch('/Eligible\s+\|\s+yes/');
+});
+
+// Bug caught: without --render the command never drew the page, so it answered "eligible, blocked by nobody" for pages
+// a package keeps out of the cache on every visit.
+it('names the package that keeps a page from being stored without being asked to draw it', function (): void {
+    Route::middleware('web')->get('/diagnostic-blocked', function (): Response {
+        RecordExtensionRenderContributionAction::run(
+            packageName: 'vendor/private-banner',
+            surface: 'frontend',
+            contributionType: 'render-hook',
+            contributionClass: null,
+            elapsedMilliseconds: 1,
+            frontendRenderBudgetMs: 10,
+            cacheTags: [],
+            cacheable: false,
+            sensitiveOutput: true,
+            variesBy: [],
+        );
+
+        return response('<main>Banner</main>', 200, ['Content-Type' => 'text/html']);
+    });
+
+    expect(Artisan::call('capell:html-cache:diagnose', ['url' => '/diagnostic-blocked']))->toBe(0);
+
+    expect(Artisan::output())->toContain('package_cache_blocking', 'package_sensitive_output', 'vendor/private-banner');
+});
+
+// Bug caught: the drawn page still carried Laravel's session cookies, which a visit loses before the page is judged, so
+// a page that is stored on every visit was reported as private and setting a cookie.
+it('reports an ordinary public page as eligible although the web middleware starts a session', function (): void {
+    Route::middleware('web')->get('/diagnostic-plain', fn (): Response => response('<main>Plain</main>', 200, ['Content-Type' => 'text/html']));
+
+    Artisan::call('capell:html-cache:diagnose', ['url' => '/diagnostic-plain', '--json' => true]);
+
+    AssertableJson::fromAssertableJsonString(new AssertableJsonString(Artisan::output()))
+        ->where('reasons', [])
+        ->where('eligible', true)
+        ->where('response.set_cookie_count', 0)
+        ->etc();
+});
+
+it('still reports a cookie the page sets itself', function (): void {
+    Route::middleware('web')->get('/diagnostic-cookie', fn (): Response => response('<main>Basket</main>', 200, ['Content-Type' => 'text/html'])
+        ->withCookie(Cookie::create('basket', 'one')));
+
+    Artisan::call('capell:html-cache:diagnose', ['url' => '/diagnostic-cookie', '--json' => true]);
+
+    AssertableJson::fromAssertableJsonString(new AssertableJsonString(Artisan::output()))
+        ->where('reasons', fn (Collection $reasons): bool => $reasons->contains('response_sets_cookie'))
+        ->where('eligible', false)
+        ->etc();
+});
+
+it('does not draw the page inside a request of the person who asks from the admin', function (): void {
+    $drawn = 0;
+    Route::middleware('web')->get('/diagnostic-admin', function () use (&$drawn): Response {
+        $drawn++;
+
+        return response('<main>Plain</main>', 200, ['Content-Type' => 'text/html']);
+    });
+    $console = new ReflectionProperty(app(), 'isRunningInConsole');
+
+    try {
+        $console->setValue(app(), false);
+        Artisan::call('capell:html-cache:diagnose', ['url' => '/diagnostic-admin']);
+    } finally {
+        $console->setValue(app(), true);
+    }
+
+    expect($drawn)->toBe(0)
+        ->and(Artisan::output())->toContain('the page was not drawn');
 });

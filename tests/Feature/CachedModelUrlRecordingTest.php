@@ -9,28 +9,40 @@ use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Models\Translation;
+use Capell\Frontend\Support\Routing\FrontendRouteMiddlewareRegistry;
+use Capell\HtmlCache\Actions\ClaimStaleCachedUrlAction;
 use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlsForModelAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlsForModelStaleAction;
+use Capell\HtmlCache\Actions\MarkCachedUrlStaleAction;
 use Capell\HtmlCache\Actions\RecordCachedModelUrlsAction;
+use Capell\HtmlCache\Actions\RefreshCachedUrlAtomicallyAction;
 use Capell\HtmlCache\Actions\ResolveCachedUrlsForModelAction;
 use Capell\HtmlCache\Actions\ResolveCachedUrlsForSurrogateKeysAction;
+use Capell\HtmlCache\Http\Middleware\EnsureModelEventsRegistered;
+use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Jobs\RegisterCachedModelUrlsJob;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Models\StaleCachedUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Eloquent\Relations\MorphPivot;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
@@ -405,6 +417,71 @@ it('clears only the selected site scope when clearing a cached model url row', f
         ->and(CachedModelUrl::query()->whereKey($secondCachedModelUrl->getKey())->exists())->toBeTrue();
 });
 
+it('keeps the newer sighting of every record on a page with more records than one query part', function (): void {
+    $url = 'https://example.test/showcase';
+    $newer = CarbonImmutable::parse('2026-01-02 12:00:00');
+    $older = $newer->subHour();
+
+    RecordCachedModelUrlsAction::run($url, ['page' => range(1, 1_100)], $newer);
+    RecordCachedModelUrlsAction::run($url, ['page' => range(1, 1_200)], $older);
+
+    $records = CachedModelUrl::query()->where('url', $url);
+
+    expect((clone $records)->where('last_seen_at', $newer)->count())->toBe(1_100)
+        ->and((clone $records)->where('last_seen_at', $older)->min('cacheable_id'))->toBe(1_101)
+        ->and((clone $records)->where('last_seen_at', $older)->count())->toBe(100);
+});
+
+it('does not carry the records of a page that could not be noted into the next page', function (): void {
+    [$siteDomain, $page] = htmlCacheCreateDomainAndPage();
+    $request = Request::create('https://example.test/first');
+    $request->attributes->set(HtmlCacheMiddleware::SYNTHETIC_RENDER_ATTRIBUTE, true);
+    app()->instance('request', $request);
+    $store = new RetrievedModelStore;
+
+    $database = new class
+    {
+        public bool $refuses = true;
+    };
+    DB::beforeExecuting(static function (string $query) use ($database): void {
+        throw_if($database->refuses && str_contains($query, 'cached_model_urls'), RuntimeException::class, 'The database refused the records.');
+    });
+    $store->track($page);
+    expect(fn () => $store->flushToUrl('https://example.test/first'))->toThrow(RuntimeException::class, 'The database refused the records.');
+    $database->refuses = false;
+
+    $store->track($siteDomain->withoutRelations());
+    $store->flushToUrl('https://example.test/second');
+
+    expect(CachedModelUrl::query()->where('url', 'https://example.test/second')->pluck('cacheable_type')->all())
+        ->toContain($siteDomain->getMorphClass())
+        ->not->toContain($page->getMorphClass());
+});
+
+it('notes only what a refreshed page shows, not what the process read before it', function (): void {
+    Storage::fake('page_cache');
+    bindHtmlCacheFrontendContext();
+    [$siteDomain, $page] = htmlCacheCreateDomainAndPage();
+    $url = 'https://example.test/about';
+    $kernel = Mockery::mock(Kernel::class);
+    $kernel->shouldReceive('handle')->once()->andReturnUsing(static fn (Request $request): SymfonyResponse => resolve(HtmlCacheMiddleware::class)
+        ->handle($request, static fn (): mixed => resolve(EnsureModelEventsRegistered::class)->handle($request, static function () use ($page): SymfonyResponse {
+            resolve(RetrievedModelStore::class)->track($page->withoutRelations());
+
+            return response('<main>About</main>', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'public']);
+        })));
+    $kernel->shouldReceive('terminate')->once();
+    app()->instance(Kernel::class, $kernel);
+    MarkCachedUrlStaleAction::run($url);
+    $stale = StaleCachedUrl::query()->where('url', $url)->sole();
+    expect(ClaimStaleCachedUrlAction::run($stale))->toBeTrue();
+
+    resolve(RetrievedModelStore::class)->track($siteDomain->withoutRelations());
+    RefreshCachedUrlAtomicallyAction::run($stale->refresh());
+
+    expect(CachedModelUrl::query()->where('url', $url)->pluck('cacheable_type')->unique()->all())->toBe([$page->getMorphClass()]);
+});
+
 it('registers html cache middleware into the real frontend route middleware stack', function (): void {
     $route = Route::getRoutes()->getByName('capell-frontend.page');
 
@@ -433,12 +510,46 @@ it('registers html cache middleware into the real frontend route middleware stac
         ->toContain('frontend.cache')
         ->toContain('frontend.model_events')
         ->toContain('frontend.no_session_cookies_on_cache')
+        ->and(array_search('frontend.model_events_start', $middleware, true))
+        ->toBeLessThan($frontendResolvePosition)
         ->and($frontendCachePosition)
         ->toBeGreaterThan($webPosition)
         ->and($frontendCachePosition)
         ->toBeLessThan($frontendResolvePosition)
         ->and($modelEventsPosition)
         ->toBeGreaterThan($anonymousCacheableRenderPosition);
+});
+
+/*
+ * Under php-fpm each visit is a new process, as this test is: nothing listens to models yet. The page is looked up
+ * before most of the stack runs.
+ */
+it('notes the page itself and its translation on the first visit of a process', function (): void {
+    [, $page] = htmlCacheCreateDomainAndPage();
+    $url = 'https://example.test/about';
+    $request = Request::create($url);
+    app()->instance('request', $request);
+    $lookup = static function (Request $request, Closure $next) use ($page): mixed {
+        Page::query()->with('translation')->findOrFail($page->getKey());
+
+        return $next($request);
+    };
+    $stack = array_filter(
+        resolve(FrontendRouteMiddlewareRegistry::class)->all(),
+        static fn (string $name): bool => in_array($name, ['frontend.model_events_start', 'frontend.resolve', 'frontend.model_events'], true),
+    );
+    $aliases = Route::getMiddleware();
+
+    resolve(Pipeline::class)
+        ->send($request)
+        ->through(array_map(static fn (string $name): Closure|string => $name === 'frontend.resolve' ? $lookup : $aliases[$name], array_values($stack)))
+        ->then(static fn (): SymfonyResponse => response('<main>About</main>'));
+    resolve(DeferredCallbackCollection::class)->invoke();
+
+    $noted = CachedModelUrl::query()->where('url', $url)->get()->map(static fn (CachedModelUrl $row): string => $row->cacheable_type . ':' . $row->cacheable_id)->all();
+    $translation = $page->translations()->sole();
+
+    expect($noted)->toContain($page->getMorphClass() . ':' . $page->id, $translation->getMorphClass() . ':' . $translation->id);
 });
 
 it('clears stale cached url rows when the url no longer resolves to a site domain', function (): void {

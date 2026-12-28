@@ -8,6 +8,7 @@ use Capell\Core\Models\Language;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteGenerator;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Symfony\Component\Console\Helper\ProgressBar;
@@ -22,6 +23,12 @@ final class StaticSiteCommand extends Command
 
     public function handle(): int
     {
+        if (StoredPagesSwitch::extensionIsOff()) {
+            $this->error((string) __('capell-html-cache::cache.off_refused'));
+
+            return self::FAILURE;
+        }
+
         $this->line('Starting static HTML generator' . PHP_EOL);
 
         $sites = $this->getSites();

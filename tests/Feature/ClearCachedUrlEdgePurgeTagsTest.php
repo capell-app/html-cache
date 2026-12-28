@@ -219,7 +219,9 @@ it('sends a site invalidation\'s site tag to the edge once, not per cleared url,
     expect(Storage::disk('page_cache')->exists($unindexed))->toBeFalse()
         ->and($sitePurges)->toHaveCount(1)
         ->and($sitePurges->first()?->tags)->toBe([$siteTag])
-        ->and($purges->filter(static fn (EdgeCachePurgeData $purge): bool => $purge->urls !== []))->toHaveCount(3)
+        // One purge names every address of the site.
+        ->and($purges->filter(static fn (EdgeCachePurgeData $purge): bool => $purge->urls !== []))->toHaveCount(1)
+        ->and($purges->flatMap(static fn (EdgeCachePurgeData $purge): array => $purge->urls)->all())->toHaveCount(3)
         ->and($purges->flatMap(static fn (EdgeCachePurgeData $purge): array => $purge->tags)
             ->filter(static fn (string $tag): bool => str_starts_with($tag, 'lang-'))->all())->toBe([]);
 });

@@ -10,15 +10,19 @@ use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Models\Translation;
 use Capell\HtmlCache\Actions\RecordCachedModelUrlsAction;
+use Capell\HtmlCache\Http\Middleware\EnsureModelEventsRegistered;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteExtensionRegistry;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteGenerator;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\Response;
 
 uses(HtmlCacheTestCase::class);
 
@@ -102,6 +106,28 @@ it('skips redirect URLs, which answer 3xx and own no HTML', function (): void {
     expect($visited)->not->toContain('https://8.8.8.8/about-us-old')
         ->and($visited)->toContain('https://8.8.8.8/about')
         ->and($totals['8.8.8.8'])->toBe(2);
+});
+
+it('notes only what each page shows when one process renders them all', function (): void {
+    $fixture = staticFallbackSite();
+    app()->instance(StaticSiteExtensionRegistry::class, new StaticSiteExtensionRegistry);
+    config(['capell-html-cache.static_generation.internal_requests' => true]);
+    $shown = PageUrl::query()->where('url', '/about')->sole()->pageable_id;
+    $kernel = Mockery::mock(Kernel::class);
+    $kernel->shouldReceive('handle')->times(4)->andReturnUsing(static fn (Request $request): mixed => resolve(EnsureModelEventsRegistered::class)
+        ->handle($request, static function () use ($shown): Response {
+            Page::query()->findOrFail($shown);
+
+            return new Response('ok');
+        }));
+    $kernel->shouldReceive('terminate')->times(4);
+    app()->instance(Kernel::class, $kernel);
+
+    (new StaticSiteGenerator($fixture['site']))->process();
+
+    // The generator reads the list of addresses between pages; those belong to no page.
+    expect(CachedModelUrl::query()->distinct()->count('url'))->toBe(4)
+        ->and(CachedModelUrl::query()->pluck('cacheable_type')->unique()->values()->all())->toBe([(new Page)->getMorphClass()]);
 });
 
 it('purges the cached French fallback URL when the English translation is edited', function (): void {

@@ -34,6 +34,24 @@ final class ExamplePageCacheNotifiableImplementation implements \Capell\HtmlCach
 app()->bind(\Capell\HtmlCache\Contracts\PageCacheNotifiable::class, ExamplePageCacheNotifiableImplementation::class);
 ```
 
+## Action `install`
+
+Core runs this before the extension counts as on. It removes any copy that is still stored, because a copy from before has missed every change since. If a copy cannot be removed, the installation stops and says so.
+
+<!-- example: action install -->
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\CapellExamples\HtmlCache;
+
+function runInstall(\Capell\Core\Data\PackageData $package, array $arguments = [], ?\Capell\Core\Contracts\ProgressReporter $reporter = null): void
+{
+    \Capell\HtmlCache\Actions\InstallHtmlCachePackageAction::run($package, $arguments, $reporter);
+}
+```
+
 ## Internal verification and editor consequences
 
 Every `HtmlCacheMiddleware` invocation authenticates internal bypass and shell

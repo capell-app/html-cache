@@ -114,6 +114,15 @@ it('excludes query, head, synthetic, authenticated and unknown URLs from observa
     expect(DB::table('html_cache_request_observations')->count())->toBe(0);
 })->with(['query', 'head', 'synthetic', 'authenticated', 'user', 'session-cookie', 'access-gate-cookie', 'protected', 'unknown']);
 
+it('counts a visit that is answered without sending the stored page again', function (): void {
+    $request = publicObservationRequest();
+    $answer = static fn (): Response => (new Response('', 304))->withHeaders(['X-Frontend-Cache' => 'HIT']);
+
+    RecordHtmlCacheRequestObservationAction::run($request, $answer(), null);
+
+    expect(DB::table('html_cache_request_observations')->first()?->weighted_hits)->toBe(1);
+});
+
 it('samples production hits and renders with the same weight', function (): void {
     $request = publicObservationRequest();
     app()->instance('request', $request);

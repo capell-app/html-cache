@@ -79,6 +79,9 @@ abstract class HtmlCacheTestCase extends AbstractTestCase
         Blueprint::mixin(new BlueprintMacros);
         new NestedSetServiceProvider($app)->register();
         config(['activitylog.enabled' => false]);
+        // The shared phpunit.xml switches caching off for every package. This one starts as a site does, with it
+        // on, because a site that starts with it off stores no pages and has the stored ones removed.
+        config(['capell-html-cache.enabled' => true]);
         config(['media-library.media_model' => Media::class]);
 
         CapellCore::registerPackage(

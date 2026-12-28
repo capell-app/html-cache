@@ -35,10 +35,12 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Symfony\Component\HttpFoundation\Response;
 
 require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
@@ -346,6 +348,8 @@ it('does not reuse a successful response for a subsequent rejected destination',
 });
 
 it('fails stale refresh commands when any attempted URL fails', function (string $command, bool $mixed): void {
+    // Only a page that a running clear rejected is worth waiting for.
+    Sleep::fake();
     bindHtmlCacheFrontendContext();
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     $paths = $mixed ? ['/failed', '/ok'] : ['/failed'];
@@ -368,10 +372,57 @@ it('fails stale refresh commands when any attempted URL fails', function (string
         ->expectsOutputToContain(__('capell-html-cache::cache.refresh_summary', ['succeeded' => $mixed ? 1 : 0, 'failed' => 1, 'deferred' => 0, 'not_applicable' => 0, 'attempted' => $mixed ? 2 : 1]))
         ->assertFailed();
 
+    Sleep::assertNeverSlept();
     expect(StaleCachedUrl::query()->where('status', StaleCachedUrl::STATUS_FAILED)->count())->toBe(1)
         ->and(StaleCachedUrl::query()->where('status', StaleCachedUrl::STATUS_PROCESSED)->count())->toBe($mixed ? 1 : 0)
         ->and(Storage::disk('page_cache')->get(resolve(HtmlCachePathResolver::class)->pathForUrl('/failed', $domain)))->toBe('old HTML');
 })->with(['capell:html-cache:process-stale', 'capell:html-cache:clear'])->with([false, true]);
+
+it('stops a running refresh when the workers are told to start again, and leaves the rest to a fresh one', function (): void {
+    bindHtmlCacheFrontendContext();
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $disk = Storage::disk('page_cache');
+    $copies = [];
+    foreach (['/first', '/second'] as $path) {
+        failureReportingCachedUrl($domain, $path);
+        $copies[$path] = resolve(HtmlCachePathResolver::class)->pathForUrl($path, $domain);
+        $disk->put($copies[$path], 'old HTML');
+    }
+
+    // A signal from before the refresh does not stop it.
+    Cache::forever('illuminate:queue:restart', 1);
+    $drawn = [];
+    $kernel = Mockery::mock(Kernel::class);
+    $kernel->shouldReceive('handle')->andReturnUsing(static function (Request $request) use (&$drawn): Response {
+        $drawn[] = $request->path();
+
+        return resolve(HtmlCacheMiddleware::class)->handle($request, static function () use ($drawn): Response {
+            // An extension is switched while the first page is drawn.
+            if (count($drawn) === 1) {
+                Cache::forever('illuminate:queue:restart', 2);
+            }
+
+            return new Response('fresh HTML', Response::HTTP_OK, ['Content-Type' => 'text/html', 'Cache-Control' => 'public']);
+        });
+    });
+    $kernel->shouldReceive('terminate');
+    app()->instance(Kernel::class, $kernel);
+    MarkAllCachedUrlsStaleAction::run();
+
+    ProcessStaleHtmlCacheAction::run();
+
+    // The first page was drawn with the extension as it was, so no copy of it stays.
+    expect($drawn)->toBe(['first'])
+        ->and($disk->exists($copies['/first']))->toBeFalse()
+        ->and($disk->get($copies['/second']))->toBe('old HTML')
+        ->and(StaleCachedUrl::query()->where('status', StaleCachedUrl::STATUS_PENDING)->pluck('path')->all())->toBe(['/second']);
+
+    ProcessStaleHtmlCacheAction::run();
+
+    expect($drawn)->toBe(['first', 'second'])
+        ->and($disk->get($copies['/second']))->toContain('fresh HTML')
+        ->and(StaleCachedUrl::query()->where('status', StaleCachedUrl::STATUS_PENDING)->exists())->toBeFalse();
+});
 
 it('reports separate stale refresh outcomes while respecting retry backoff', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);

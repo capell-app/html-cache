@@ -30,6 +30,8 @@ final class MarkAllCachedUrlsStaleAction
      */
     public function handle(string $reason = 'all_changed', ?array $cachePathSiteDomainAttributes = null): int
     {
+        // An upgrade marks every page more than once, so the last mark has to say it too.
+        $reason = app()->isDownForMaintenance() ? StaleCachedUrl::REASON_MAINTENANCE : $reason;
         $marked = 0;
         $hasUnsafeUrl = false;
         $rows = [];

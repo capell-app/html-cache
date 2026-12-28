@@ -186,7 +186,7 @@ it('diagnoses the target port independently of the ambient request', function (i
     if ($entry === 'report') {
         expect(BuildHtmlCacheEligibilityReportAction::run(Request::create($url))->cacheState)->toBe($state);
     } else {
-        expect(Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--json' => true]))->toBe(0);
+        expect(Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--no-render' => true, '--json' => true]))->toBe(0);
         new AssertableJsonString(Artisan::output())->assertPath('cacheState', $state);
     }
 

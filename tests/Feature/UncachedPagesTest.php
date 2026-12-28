@@ -38,7 +38,7 @@ use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
-require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
+require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
 uses(HtmlCacheTestCase::class);
 
@@ -60,7 +60,7 @@ it('shows the same measured metrics in the admin inventory and URL diagnostics w
 
     $before = DB::table(HtmlCacheRequestObservationStore::TABLE)->get()->toArray();
     $row = uncachedPageRow(BuildUncachedPagesAction::run(), $url);
-    Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--json' => true]);
+    Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--no-render' => true, '--json' => true]);
     $diagnosed = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
     if (! is_array($diagnosed) || ! is_array($diagnosed['requestMetrics'] ?? null)) {
         throw new RuntimeException('The diagnostic must expose the measured request metrics.');
@@ -127,7 +127,7 @@ it('matches the non-rendering diagnose command reasons for the same public URLs'
 
     foreach (['/bypassed', '/old', '/eligible'] as $path) {
         $url = 'https://parity.test' . $path;
-        $exit = Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--json' => true]);
+        $exit = Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--no-render' => true, '--json' => true]);
         $diagnosis = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($diagnosis) || ! is_array($diagnosis['reasons'] ?? null)) {
             throw new RuntimeException('The diagnose command did not return a reason list.');
@@ -155,7 +155,7 @@ it('shows anonymous diagnose reasons when an authenticated admin views uncached 
     $diagnoses = [];
     foreach (['/bypassed' => ['configured_bypass_rule'], '/eligible' => []] as $path => $reasons) {
         $url = 'https://anonymous-parity.test' . $path;
-        expect(Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--json' => true]))->toBe(0);
+        expect(Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--no-render' => true, '--json' => true]))->toBe(0);
         $diagnosis = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($diagnosis) || ! is_array($diagnosis['reasons'] ?? null)) {
             throw new RuntimeException('The diagnose command must return anonymous eligibility reasons.');
@@ -197,7 +197,7 @@ it('shows anonymous diagnose reasons when an authenticated admin views uncached 
     // CLI inspections invoked from an authenticated process must also remain anonymous.
     $previousRequest = request();
     foreach ($diagnoses as $url => $reasons) {
-        expect(Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--json' => true]))->toBe(0);
+        expect(Artisan::call('capell:html-cache:diagnose', ['url' => $url, '--no-render' => true, '--json' => true]))->toBe(0);
         $diagnosis = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($diagnosis) || ! is_array($diagnosis['reasons'] ?? null)) {
             throw new RuntimeException('The diagnose command must return anonymous eligibility reasons.');
@@ -411,16 +411,16 @@ it('denies guests and users without cache view permission and scopes permitted u
     auth()->logout();
     expect(UncachedPagesPage::canAccess())->toBeFalse();
     Livewire::test(UncachedPagesPage::class)->assertForbidden();
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'allowed.test', 'path' => null]);
+    $hidden = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'hidden.test', 'path' => null]);
+    uncachedPageUrl($domain, '/visible');
+    uncachedPageUrl($hidden, '/secret');
     $user = User::factory()->create();
     test()->actingAs($user);
     expect(UncachedPagesPage::canAccess())->toBeFalse();
     Livewire::test(UncachedPagesPage::class)->assertForbidden();
     EnsureHtmlCachePermissionsAction::run();
     $user->givePermissionTo(HtmlCachePermission::ViewCachedModelUrls->value);
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'allowed.test', 'path' => null]);
-    $hidden = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'hidden.test', 'path' => null]);
-    uncachedPageUrl($domain, '/visible');
-    uncachedPageUrl($hidden, '/secret');
     $url = 'https://allowed.test/visible';
     StaleCachedUrl::query()->create([
         'url' => $url, 'url_hash' => CachedModelUrl::hashUrl($url), 'path' => '/visible',

@@ -2,22 +2,83 @@
 
 declare(strict_types=1);
 
+use Capell\Core\Events\FrontendSurrogateKeysInvalidated;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\SiteDomain;
 use Capell\HtmlCache\Actions\ClearCachedUrlsForSurrogateKeysAction;
+use Capell\HtmlCache\Actions\PurgeEdgeCacheAction;
+use Capell\HtmlCache\Data\EdgeCachePurgeData;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
+use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
-use Lorisleiva\Actions\Decorators\JobDecorator;
+use Illuminate\Support\Testing\Fakes\QueueFake;
+use Lorisleiva\Actions\Decorators\UniqueJobDecorator;
 
 uses(HtmlCacheTestCase::class);
+
+/**
+ * A site whose every address shows every page, as a menu or a listing does.
+ *
+ * @return array{0: SiteDomain, 1: list<string>}
+ */
+function siteOfSharedAddressesForClearTest(int $addresses, int $pages): array
+{
+    $siteDomain = EloquentModel::withoutEvents(static fn (): SiteDomain => SiteDomain::factory()->create([
+        'scheme' => 'https', 'domain' => 'shared-addresses.test', 'path' => null,
+    ]));
+    $files = [];
+    $rows = [];
+
+    foreach (range(1, $addresses) as $address) {
+        $url = 'https://shared-addresses.test/page-' . $address;
+        $files[] = resolve(HtmlCachePathResolver::class)->pathForUrl('/page-' . $address, $siteDomain);
+        Storage::disk('page_cache')->put($files[$address - 1], 'old page');
+
+        foreach (range(1, $pages) as $page) {
+            $rows[] = [
+                'url' => $url, 'url_hash' => CachedModelUrl::hashUrl($url), 'path' => '/page-' . $address,
+                'site_id' => $siteDomain->site_id, 'site_domain_id' => $siteDomain->getKey(), 'language_id' => $siteDomain->language_id,
+                'cacheable_type' => (new Page)->getMorphClass(), 'cacheable_id' => $page,
+                'cached_at' => now(), 'last_seen_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ];
+        }
+    }
+
+    foreach (array_chunk($rows, 500) as $chunk) {
+        CachedModelUrl::query()->insert($chunk);
+    }
+
+    return [$siteDomain, $files];
+}
+
+/**
+ * @param  class-string  $action
+ * @return list<UniqueJobDecorator>
+ */
+function queuedJobsForClearTest(string $action = ClearCachedUrlsForSurrogateKeysAction::class): array
+{
+    $queue = Queue::getFacadeRoot();
+    assert($queue instanceof QueueFake);
+    $jobs = [];
+
+    foreach ($queue->pushed(UniqueJobDecorator::class) as $job) {
+        if ($job instanceof UniqueJobDecorator && $job->decorates($action)) {
+            $jobs[] = $job;
+        }
+    }
+
+    return $jobs;
+}
 
 /**
  * @return array{0: SiteDomain, 1: Page, 2: string, 3: string}
@@ -257,11 +318,13 @@ it('gives a queued site clear a timeout that fits a large site, not the worker d
 
     ClearCachedUrlsForSurrogateKeysAction::dispatch(['site-1']);
 
-    $job = $queue->pushed(JobDecorator::class, static fn (JobDecorator $job): bool => $job->decorates(ClearCachedUrlsForSurrogateKeysAction::class))->first();
-    assert($job instanceof JobDecorator);
+    $job = $queue->pushed(UniqueJobDecorator::class, static fn (UniqueJobDecorator $job): bool => $job->decorates(ClearCachedUrlsForSurrogateKeysAction::class))->first();
+    assert($job instanceof UniqueJobDecorator);
 
     // capell.app's worker runs with --timeout=120 and its queue retry_after is 2100.
-    expect($job->timeout)->toBeGreaterThan(120)->toBeLessThan(2100);
+    expect($job->timeout)->toBeGreaterThan(120)->toBeLessThan(2100)
+        // Laravel's default queue hands a job out again after 90 seconds, and its worker stops one after 60.
+        ->and(ClearCachedUrlsForSurrogateKeysAction::SECONDS_PER_JOB)->toBeLessThan(60);
 });
 
 it('clears an indexed page whose URL holds a format character written before such keys were refused', function (): void {
@@ -280,4 +343,123 @@ it('clears an indexed page whose URL holds a format character written before suc
     expect(ClearCachedUrlsForSurrogateKeysAction::run(['page-' . $page->id]))->toBe(2)
         ->and(File::exists($file))->toBeFalse()
         ->and(CachedModelUrl::query()->where('url', $url)->exists())->toBeFalse();
+});
+
+it('clears each address of a site once, however many pages show on it', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+    [$siteDomain, $files] = siteOfSharedAddressesForClearTest(addresses: 4, pages: 30);
+    $deletes = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$deletes): void {
+        $deletes += (int) str_starts_with(strtolower($query->sql), 'delete from');
+    });
+
+    expect(ClearCachedUrlsForSurrogateKeysAction::run(['site-' . $siteDomain->site_id]))->toBe(4)
+        ->and(CachedModelUrl::query()->count())->toBe(0)
+        ->and($deletes)->toBe(4);
+    Storage::disk('page_cache')->assertMissing($files);
+
+    // The addresses together, and the site's own tag.
+    $purges = array_map(static fn (UniqueJobDecorator $job): mixed => $job->getParameters()[0], queuedJobsForClearTest(PurgeEdgeCacheAction::class));
+    assert(($purges[0] ?? null) instanceof EdgeCachePurgeData);
+    expect($purges)->toHaveCount(2)
+        ->and($purges[0]->urls)->toHaveCount(4);
+});
+
+it('stores a page made while the rest of the site is still being cleared', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+    [$siteDomain] = siteOfSharedAddressesForClearTest(addresses: 3, pages: 1);
+    $guard = resolve(HtmlCachePublicationGuard::class);
+    $before = $guard->snapshot();
+    $during = null;
+    DB::listen(static function (QueryExecuted $query) use (&$during, $guard): void {
+        if (str_starts_with(strtolower($query->sql), 'delete from')) {
+            $during ??= $guard->snapshot();
+        }
+    });
+
+    ClearCachedUrlsForSurrogateKeysAction::run(['site-' . $siteDomain->site_id]);
+
+    // The token of a render that began before the clear is refused, the one that began in it is not.
+    expect($during)->toBeString()->not->toBe($before)
+        ->and($guard->snapshot())->toBe($during);
+});
+
+it('hands the rest of a long clear to a job of its own and leaves pages made meanwhile alone', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+    [$siteDomain, $files] = siteOfSharedAddressesForClearTest(addresses: 5, pages: 3);
+    $siteKey = 'site-' . $siteDomain->site_id;
+    $slowDeletes = 0;
+    DB::listen(function (QueryExecuted $query) use (&$slowDeletes): void {
+        if (str_starts_with(strtolower($query->sql), 'delete from') && ++$slowDeletes <= 2) {
+            $this->travel(25)->seconds();
+        }
+    });
+
+    ClearCachedUrlsForSurrogateKeysAction::makeJob([$siteKey])->handle();
+
+    $rest = queuedJobsForClearTest();
+    expect($rest)->toHaveCount(1)
+        ->and(CachedModelUrl::query()->distinct()->count('url_hash'))->toBe(3);
+    Storage::disk('page_cache')->assertMissing(array_slice($files, 0, 2));
+
+    // A visitor asks for the first address again before the rest is cleared.
+    $first = CachedModelUrl::query()->firstOrFail()->replicate()->fill([
+        'url' => 'https://shared-addresses.test/page-1', 'url_hash' => CachedModelUrl::hashUrl('https://shared-addresses.test/page-1'), 'path' => '/page-1',
+    ]);
+    $first->save();
+
+    $rest[0]->handle();
+
+    expect(queuedJobsForClearTest())->toHaveCount(1)
+        ->and(CachedModelUrl::query()->pluck('url')->all())->toBe(['https://shared-addresses.test/page-1']);
+    Storage::disk('page_cache')->assertMissing($files);
+});
+
+it('clears the other addresses when one of them fails, and still reports the failure', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+    [$siteDomain, $files] = siteOfSharedAddressesForClearTest(addresses: 3, pages: 1);
+    $failing = CachedModelUrl::query()->oldest('id')->firstOrFail()->id;
+    DB::listen(static function (QueryExecuted $query) use ($failing): void {
+        throw_if(str_starts_with(strtolower($query->sql), 'delete from') && str_contains($query->toRawSql(), '(' . $failing . ')'), RuntimeException::class, 'The first address failed.');
+    });
+
+    expect(static fn (): int => ClearCachedUrlsForSurrogateKeysAction::run(['site-' . $siteDomain->site_id]))
+        ->toThrow(RuntimeException::class, 'The first address failed.');
+    Storage::disk('page_cache')->assertMissing($files);
+});
+
+it('queues one clear for each site while it waits, and another once it has started', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+    $keys = static fn (): array => array_map(static fn (UniqueJobDecorator $job): array => $job->getParameters()[0], queuedJobsForClearTest());
+
+    event(new FrontendSurrogateKeysInvalidated(['site-1']));
+    event(new FrontendSurrogateKeysInvalidated(['site-1', 'site-2', 'page-7']));
+    event(new FrontendSurrogateKeysInvalidated(['site-2']));
+
+    expect($keys())->toBe([['site-1'], ['page-7'], ['site-2']]);
+
+    queuedJobsForClearTest()[0]->handle();
+    event(new FrontendSurrogateKeysInvalidated(['site-1']));
+
+    expect($keys())->toBe([['site-1'], ['page-7'], ['site-2'], ['site-1']]);
+});
+
+it('does not join a waiting clear before its own change is saved', function (): void {
+    Storage::fake('page_cache');
+    Queue::fake();
+
+    DB::transaction(static function (): void {
+        event(new FrontendSurrogateKeysInvalidated(['site-1']));
+
+        expect(queuedJobsForClearTest())->toBe([])
+            ->and(new UniqueLock(resolve(Repository::class))->acquire(ClearCachedUrlsForSurrogateKeysAction::makeJob(['site-1'])))->toBeTrue();
+        new UniqueLock(resolve(Repository::class))->release(ClearCachedUrlsForSurrogateKeysAction::makeJob(['site-1']));
+    });
+
+    expect(queuedJobsForClearTest())->toHaveCount(1);
 });

@@ -58,6 +58,9 @@ final class StaleCachedUrl extends Model
 
     public const string STATUS_NOT_APPLICABLE = 'not_applicable';
 
+    /** The reason of a page that was marked as old with all others while the site was down. */
+    public const string REASON_MAINTENANCE = 'maintenance_clear';
+
     /** @var list<string> */
     protected $fillable = [
         'url',
@@ -92,6 +95,15 @@ final class StaleCachedUrl extends Model
     public static function terminalStatuses(): array
     {
         return [self::STATUS_PROCESSED, self::STATUS_NOT_APPLICABLE];
+    }
+
+    /** Whether a full clear marked pages as old while the site was down, and they have not been made again. */
+    public static function waitForMaintenanceToEnd(): bool
+    {
+        return self::query()
+            ->where('reason', self::REASON_MAINTENANCE)
+            ->whereIn('status', [self::STATUS_PENDING, self::STATUS_FAILED, self::STATUS_EXHAUSTED])
+            ->exists();
     }
 
     public function isTerminal(): bool

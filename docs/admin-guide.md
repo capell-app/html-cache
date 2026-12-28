@@ -36,12 +36,12 @@ domain so their blockers remain visible. Application
 route templates and URLs discovered by application-specific policies are outside
 this package inventory. Public URLs use Core's normalisation, including wildcard paths.
 
-The page and non-rendering `capell:html-cache:diagnose` command share an anonymous
+The page and `capell:html-cache:diagnose --no-render` share an anonymous
 public-request evaluation, independent of the viewing admin's authentication or
 session. The page does not render URLs or change cache files. A usable HTML file
 excludes a URL even if its dependency index is absent. Missing, expired and empty
-files remain visible even if index rows exist. Blocking reasons match the non-rendering diagnose command
-for the same URL. Cache-file state, recorded `stale_cached_urls` refresh status,
+files remain visible even if index rows exist. Blocking reasons match `capell:html-cache:diagnose --no-render`
+for the same URL. Run the command without `--no-render` to draw the page and see which package or header keeps it out. Cache-file state, recorded `stale_cached_urls` refresh status,
 last error and canonical-path mismatch are displayed separately.
 Response-only blockers are known only when a previous refresh recorded them.
 
@@ -96,6 +96,13 @@ measured durations sort slowest first; unknown durations sort last.
 4. Each site shows its status (**Not generated**, **Generating**, **Ready** or **Failed**) and when it was last generated. The page updates itself while a run is active.
 5. When a site shows **Failed**, it says why and how to fix it. If no queue worker picks up the job within 10 minutes, the run fails with that reason: start a queue worker, then regenerate. Raw technical errors are withheld; an administrator can inspect the generation log.
 6. Generating ahead of time means the maintenance page is ready the moment you enable maintenance mode.
+
+### How to stop storing pages
+
+1. Uninstall or disable **HTML Cache** on its page under **Extensions**, or run `php artisan capell:extension-uninstall capell-app/html-cache`.
+2. From then on every visit gets the page as it is now. The stored pages and error pages are deleted, and the CDN is asked to drop its copies.
+3. If a file cannot be deleted or the CDN does not answer, you are told which one. Nothing is read from it by Capell, but a web server or CDN in front may still show it. Fix the cause, then run `php artisan capell:html-cache:clear`.
+4. When you turn the extension on again it starts empty and stores each page afresh. Error pages are stored again when you save one, or at once with `php artisan capell:generate-error-pages`; until then Capell draws them on request.
 
 ### How to confirm caching is healthy and safe
 

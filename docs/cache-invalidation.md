@@ -46,6 +46,28 @@ Route/structure model creates and deletes still trigger broad invalidation becau
 
 Domain non-resolution is treated as an obsolete-domain policy, including preview-excluded domains and temporarily disabled sites. If a stale URL no longer resolves to an enabled site domain, the processor treats that as confirmation that the old public cache entry is obsolete. While caching and cache writes are enabled, it deletes the old cache files and removes matching `cached_model_urls` rows; otherwise it leaves the artefacts intact and the refresh retryable.
 
+## When The Extension Is Off
+
+Off means no stored copy is read or written, and none is left for a web server to read without PHP. What removes the
+files depends on how the extension was turned off:
+
+| How it was turned off                                                                           | What removes the stored copies                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capell:extension-uninstall`, with or without `--delete-package`, or **Uninstall** in the admin | The uninstallation itself, before it reports success. The CDN purge is awaited.                                                                                                                             |
+| **Disable** in the admin                                                                        | The clean-up after that request, or after the next one. The CDN purge is queued.                                                                                                                            |
+| `CAPELL_HTML_CACHE=false`                                                                       | The clean-up after the next request or command that boots with the setting. Maintenance pages stay, because the extension still renews them.                                                                |
+| Downloaded and never installed                                                                  | The clean-up after the next request, if files are there.                                                                                                                                                    |
+| `composer remove` by hand                                                                       | Core, when Composer runs `package:discover`. This needs a Core that knows `storage/framework/capell-public-files`; with an older one, uninstall the extension first or delete `public/page-cache` yourself. |
+
+The clean-up after a request looks at the names in one directory and does nothing else when no copy is there. When the
+database cannot say whether the extension is on, stored pages are still served and nothing is deleted.
+
+Only directories this package makes are deleted: one per scheme and host, `~port-*`, `error` and `maintenance`. Other
+files in `public/page-cache` stay. If a lockdown moved the live copies aside, those go too.
+
+A removal that fails names the files that are left, and is reported at most once a minute. Run
+`php artisan capell:html-cache:clear` when the cause is fixed.
+
 ## Clear One Origin Immediately
 
 Call `Capell\HtmlCache\Actions\ClearCurrentOriginHtmlCacheAction::run()` to
@@ -128,9 +150,21 @@ Request-specific fragment retirement clears the selected attributable fragment, 
 
 Middleware checks deterministic origin policy before rejecting unsafe shared HTML, synthetic responses, non-HTML fragments or incomplete capture data. Retirement uses the original response directives, accepts only 2xx/301/308, preserves the same key/site/domain scope and honours inline edge-purge suppression. Disabled caching prevents automatic retirement. Stored key derivation remains independent of cache enablement so explicit clears can still remove existing pagination variants within their exact scope. Visitor bypasses cannot retire anonymous entries. Failed fragment rendering, publication/write failures preserve previous artefacts because they do not establish a lasting policy change; an incomplete capture with otherwise eligible output also preserves them. A cacheable 404 refresh publishes the new error HTML and removes the previous 200 HTML and its sidecar. Cache hits and coalescing retries have no new origin policy to inspect. Every middleware path records an explicit origin decision; consumers never infer retirement from headers rewritten outside that boundary. Published HTML is accepted even when outer middleware rewrites Cache-Control or Content-Type. Fragment-capture and cookie-stripping helper returns rejoin the miss path; response-header returns occur after retirement checks and cannot turn middleware-added privacy into a retirement reason.
 
-Failed refreshes retry after the configured backoff until `max_attempts` is reached. Rows that keep failing are marked `exhausted` instead of being retried forever. Their previous artefacts remain available because transient failures do not justify eviction. The package health diagnostic fails while exhausted rows exist; inspect `last_error`, repair the cause, then mark the URL stale again or explicitly clear it. Deterministic ineligibility discovered during a refresh — such as a configured bypass path, a package that blocks shared caching, or a redirect response — is marked `not_applicable` and is not retried. Transient failures remain `failed`/`exhausted` and continue to signal an unfinished refresh.
+Failed refreshes retry after the configured backoff until `max_attempts` is reached. Rows that keep failing are marked `exhausted` instead of being retried forever. Their previous artefacts remain available because transient failures do not justify eviction. The package health diagnostic fails while exhausted rows exist; inspect `last_error`, repair the cause, then mark the URL stale again or explicitly clear it. Deterministic ineligibility discovered during a refresh — such as a configured bypass path, a package that blocks shared caching, a redirect, a deleted page that answers 410, a closed one that answers 401 or 403, or a page that Access Gate keeps out of the store — is marked `not_applicable` and is not retried. Transient failures remain `failed`/`exhausted` and continue to signal an unfinished refresh.
+
+A page that holds a Livewire component and no Livewire script is never stored: the first visitor would have a working form and everyone after them a dead one. Its reason is `livewire_runtime_missing`. A copy stored in that state by an earlier release counts as not stored, so the next visit makes the page again, and a refresh that cannot give it the script removes the copy.
 
 Every successful URL clear or stale refresh also queues an edge purge. A full local clear and global maintenance transitions queue a complete edge purge. Purge failures retry independently, so a temporary CDN API failure does not roll back the origin cache operation.
+
+## Pages Behind A Gate That Opens Or Closes On A Schedule
+
+A web server reads a stored file without asking Laravel, so the file cannot end by itself at a set time. While an Access Gate area of the site still has an opening or closing time ahead, no page of that site is written to disk, and saving the area removes the files that were there.
+
+The open pages of the site still go out to browsers and CDNs. Their `max-age` and `s-maxage` end at least a second before the next opening or closing, and `must-revalidate` allows no use after that. In the last second, or when a rule or the content changes while a page is made, it is sent `private, no-store`.
+
+These pages are not in the URL index, so a change is not always purged from a CDN: a new text, menu or list can show up to ten minutes late there (`s-maxage`, 600 seconds by default). `php artisan capell:html-cache:clear <slug>` purges one address at once. A page that is unpublished or deleted in that time purges the whole CDN, and so does a change to an area or a site lock.
+
+A page behind an area is never stored, also not at an address on the area's public allowlist or before its gate opens. It goes out `no-store`. Once the closing time has passed, it is stored like any other page. A refresh that finds the gate's mark removes the stored copy and finishes the row as not applicable, with the reason `access_gated`.
 
 ## Cold Requests And Origin Refreshes
 
@@ -218,7 +252,9 @@ lock path does not coordinate shared storage.
 
 `ResolveCachedUrlsForModelAction::run($model)` returns distinct tracked URLs plus a page's current `PageUrl` URLs, matching instant model invalidation. It also accepts a morph class and model key. For scheduled model invalidation, pass `includePageUrls: false`: that path marks only already-tracked URLs stale, so including untracked page URLs would overstate the planned work.
 
-`ResolveCachedUrlsForSurrogateKeysAction::run($keys)` returns the distinct union selected by page and site surrogate keys, including page URL fallbacks. Use this separately when the save emits surrogate-key invalidation; that path still clears immediately in scheduled mode. Its `pageIds()` and `siteCachedUrls()` methods let the clearing Action retain its existing page-first execution and subsequent site-row lookup.
+`ResolveCachedUrlsForSurrogateKeysAction::run($keys)` returns the distinct union selected by page and site surrogate keys, including page URL fallbacks. Use this separately when the save emits surrogate-key invalidation; that path still clears immediately in scheduled mode. Its `pageIds()` and `siteIds()` methods let the clearing Action retain its existing page-first execution and subsequent pass over the site's addresses.
+
+A site key clears each address of the site once, however many records its page shows, and removes the address's index rows together. The site is fenced once, before anything is deleted, so a page made from then on is stored while the rest is still being cleared. A queued clear works for at most 40 seconds, then queues the rest behind the jobs that already wait, such as mail. While a clear of a site waits, a further change of that site joins it; a change saved after the clear has started queues another. An address that cannot be cleared does not keep the others: they are cleared, the job fails with the first reason, and it is tried up to three times.
 
 Both resolvers only read the current dependency index and page routes. They do not delete cache files, write stale rows, queue refreshes, or enact invalidation. Callers should resolve an explicit preview on demand and apply the save path's actual invalidation mode; URL selection alone does not imply that regeneration is scheduled.
 
@@ -441,23 +477,23 @@ The package command is:
 
 ```text
 capell:html-cache:process-stale {--limit=}
-capell:html-cache:diagnose {url?} {--site=} {--render} {--json}
+capell:html-cache:diagnose {url?} {--site=} {--no-render} {--json}
 capell:html-cache:edge-purge:verify {--driver=}
 capell:html-cache:retire-private-routes
 capell:static-site {--site=} {--internal} {--refresh}
 ```
 
-`capell:html-cache:process-stale` is scheduled automatically in both invalidation modes, at `capell-html-cache.invalidation.schedule`. In `instant` mode it refreshes the stale copies that site-wide output changes leave behind, so a page nobody requests is refreshed rather than waiting for a visitor. `--limit` overrides the configured batch size for one run. A URL marked stale again while it renders is counted as deferred rather than failed: the render is discarded, the row stays pending under the newer mark, and a later pass or run refreshes it.
+`capell:html-cache:process-stale` is scheduled automatically in both invalidation modes, at `capell-html-cache.invalidation.schedule`. In `instant` mode it refreshes the stale copies that site-wide output changes leave behind, so a page nobody requests is refreshed rather than waiting for a visitor. `--limit` overrides the configured batch size for one run. A URL marked stale again while it renders is counted as deferred rather than failed: the render is discarded, the row stays pending under the newer mark, and a later pass or run refreshes it. A run that is under way when an extension is turned on or off stops before its next page, takes away the page it was drawing, and leaves the rest pending for the next scheduled run, which starts with the extensions as they are then.
 
 Stale copies that no refresh replaced within `origin_stale_while_revalidate.max_stale_age_seconds` are cleared, so no old copy outlives that age. The expiry takes the whole origin refresh lock only when a copy is overdue, so a run with nothing to clear never makes background refreshes wait. Each cleared URL is queued once more for the stale processor, which rebuilds it; if that rebuild also misses the maximum age it is abandoned without clearing again, so a copy a visitor published since the clear is kept.
 
 Render and publication lock files under `storage/framework/cache/html-cache-publication` are pruned daily on every server once unused for `capell-html-cache.retention.lock_file_days` (default 7). The live page cache root's publication lock and render slots are always kept, a lock held by a render is skipped, and one run removes at most 5,000 files.
 
-`capell:html-cache:clear` queues a full refresh; it does not regenerate HTML, so existing cached HTML continues to be served until the stale queue is processed. Use `capell:html-cache:clear --process` when an explicit CLI maintenance run should queue and process the refresh in one command. HTTP and deployment callers should omit `--process` and leave processing to the queue or scheduler.
+`capell:html-cache:clear` queues a full refresh; it does not regenerate HTML, so existing cached HTML continues to be served until the stale queue is processed. Use `capell:html-cache:clear --process` when an explicit CLI maintenance run should queue and process the refresh in one command. When a queue job clears stored pages at the same moment, the command says so, waits, and tries the rejected pages again up to three times; any other failure is reported at once with its reason. While the application is in maintenance (`php artisan down`) every page answers with the maintenance page, so the command only marks the pages as old and succeeds, and `capell:upgrade` shows what follows: `php artisan up` removes the old copies, and the scheduler or the next visitor makes the pages again. If maintenance ends another way, the pages are still marked and the scheduler refreshes them. Every complete `capell:upgrade` marks all stored pages as old in the same way, whether it runs on the command line or from the admin. Visitors get the old copies until the scheduler has made the pages again, 100 pages every five minutes by default. Outside the `scheduled` invalidation mode, copies still old after 15 minutes (`CAPELL_HTML_CACHE_ORIGIN_SWR_MAX_STALE_AGE_SECONDS`) are removed, and a page without a copy is made at its next visit at the latest. On a site with more than about 300 pages, raise `CAPELL_HTML_CACHE_INVALIDATION_BATCH_SIZE` before the upgrade, or run `php artisan capell:html-cache:clear --process` right after it. HTTP and deployment callers should omit `--process` and leave processing to the queue or scheduler.
 
 `capell:html-cache:clear <slug>` deletes one URL's copies (and its query variants) on the application's own host: on the command line Laravel builds the request from `app.url`. `--recursive` deletes a directory under the cache root instead, such as `https.example.test/blog`. Either way the command then queues an edge purge, so the CDN fetches a fresh render rather than serving its copy until the TTL ends. A single path is purged even when no origin copy is left, because an earlier clear or another server may have removed it while the edge still holds one. A recursive clear purges the tracked URLs whose copies live under that directory; an untracked file there has no known URL to purge. Running the command again is harmless, and with the `null` purge driver the purge does nothing.
 
-`capell:html-cache:diagnose --render` renders the URL through the current kernel and reports the actual response status, cache directives, `Vary`, cookies, and edge tag headers. Without `--render`, it performs the cheaper request/index eligibility check only.
+`capell:html-cache:diagnose` draws the URL through the current kernel, as an anonymous visit would, and reports why the page would not be stored: the reasons, the packages that keep it out, and the actual response status, cache directives, `Vary`, cookies and edge tag headers. With `--no-render` it performs the cheaper check of the address and the settings only, which cannot see what a package or a response header does.
 
 `--internal` renders through the current Laravel kernel. `--refresh` deletes affected cached files before rendering.
 

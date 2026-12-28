@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Actions\Dashboard;
 
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Actions\ResolvePublicPageableMorphTypesAction;
 use Capell\Core\Data\Database\SqlFragment;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Support\TableName;
@@ -85,7 +86,9 @@ final class BuildHtmlCacheDashboardStatsAction
         /** @var Builder<PageUrl> $query */
         $query = PageUrl::query()
             ->where('status', true)
-            ->whereNull('target_url');
+            ->whereNull('target_url')
+            // An uninstalled extension leaves its addresses behind. No visitor can open them, so nothing is stored for them.
+            ->whereIn('pageable_type', ResolvePublicPageableMorphTypesAction::run());
 
         return SiteScope::applyForCurrentActor($query, denyWhenMissingActor: true);
     }

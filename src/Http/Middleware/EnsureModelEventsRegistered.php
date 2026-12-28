@@ -7,6 +7,7 @@ namespace Capell\HtmlCache\Http\Middleware;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\ModelServing\ModelEventRegistrar;
 use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -18,6 +19,10 @@ final class EnsureModelEventsRegistered
 
     public function handle(Request $request, Closure $next): mixed
     {
+        if (StoredPagesSwitch::extensionIsOff()) {
+            return $next($request);
+        }
+
         $this->modelEventRegistrar->registerModels();
 
         try {

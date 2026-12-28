@@ -19,16 +19,21 @@ use Capell\Admin\Facades\CapellAdmin;
 use Capell\Core\Actions\Install\RegisterProviderCommandsInCurrentProcessAction;
 use Capell\Core\Contracts\RuntimeRefreshWarmer;
 use Capell\Core\Data\PublicModelWithdrawalData;
+use Capell\Core\Enums\ExtensionStatusEnum;
 use Capell\Core\Events\FrontendSurrogateKeysInvalidated;
+use Capell\Core\Events\PackageInstalled;
+use Capell\Core\Events\PackageUninstalled;
 use Capell\Core\Events\SiteSpecPrivacyRepaired;
 use Capell\Core\Exceptions\UrlMissingSiteDomainException;
 use Capell\Core\Facades\CapellCore;
+use Capell\Core\Models\CapellExtension;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Octane\Resettable;
 use Capell\Core\Support\Database\RuntimeSchemaState;
 use Capell\Core\Support\Extensions\ExtensionContributionReceiptRegistry;
+use Capell\Core\Support\PackageRegistry\CapellPackageRegistry;
 use Capell\Core\Support\Packages\AbstractPackageServiceProvider;
 use Capell\Core\Support\PublicRead\PublicReadWithdrawalSteps;
 use Capell\Frontend\Contracts\FrontendOutputCacheInvalidator;
@@ -48,6 +53,7 @@ use Capell\HtmlCache\Actions\MarkCachedUrlStaleAction;
 use Capell\HtmlCache\Actions\PlanEditorHtmlCacheConsequencesAction;
 use Capell\HtmlCache\Actions\PruneHtmlCacheLockFilesAction;
 use Capell\HtmlCache\Actions\PruneHtmlCacheMetadataAction;
+use Capell\HtmlCache\Actions\RemoveStoredCopiesAction;
 use Capell\HtmlCache\Actions\WithdrawCachedHtmlForOpenedAccessAreasAction;
 use Capell\HtmlCache\Actions\WithdrawCachedUrlsForModelAction;
 use Capell\HtmlCache\Bridges\HtmlCacheAdminBridge;
@@ -70,7 +76,9 @@ use Capell\HtmlCache\Filament\Widgets\HtmlCacheStaleQueueFilamentWidget;
 use Capell\HtmlCache\Http\Middleware\EnsureModelEventsRegistered;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
 use Capell\HtmlCache\Http\Middleware\PreventSessionCookieOnCacheableRequests;
+use Capell\HtmlCache\Http\Middleware\StartModelEvents;
 use Capell\HtmlCache\Listeners\RemediatePrivateSiteSpecHtmlCache;
+use Capell\HtmlCache\Listeners\RemoveCopiesLeftByMaintenance;
 use Capell\HtmlCache\Livewire\SiteHealthCacheMap;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Observers\HtmlCacheModelInvalidationObserver;
@@ -83,6 +91,7 @@ use Capell\HtmlCache\Support\Admin\HtmlCacheSiteHealthWidget;
 use Capell\HtmlCache\Support\Admin\HtmlCacheStaticSiteGenerationDispatcher;
 use Capell\HtmlCache\Support\Admin\MaintenanceAdminTool;
 use Capell\HtmlCache\Support\Admin\PageCachePageResourceWidgetExtender;
+use Capell\HtmlCache\Support\Cache\AnonymousSessionPages;
 use Capell\HtmlCache\Support\Cache\HtmlCacheFilesystem;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
@@ -103,12 +112,15 @@ use Capell\HtmlCache\Support\ModelServing\ModelEventRegistrar;
 use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteExtensionRegistry;
 use Capell\HtmlCache\Support\StaticSite\StaticSiteRequestObserver;
+use Capell\HtmlCache\Support\StoredPagesSwitch;
 use Capell\HtmlCache\Support\Telemetry\HtmlCacheHitBuffer;
+use Capell\HtmlCache\Support\Upgrade\StoredPagesWaitForMaintenanceUpgradeTask;
 use Capell\HtmlCache\Support\Warm\WarmEveryPublicPage;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Foundation\Events\MaintenanceModeDisabled;
 use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Support\Facades\Cache;
@@ -133,9 +145,14 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
 
     private const int PERMISSIONS_SYNCED_CACHE_TTL_SECONDS = 3600;
 
+    /** The extension that closes pages to visitors. */
+    private const string GATE_PACKAGE = 'capell-app/access-gate';
+
     public static string $name = 'capell-html-cache';
 
     public static string $packageName = 'capell-app/html-cache';
+
+    private bool $frontendMiddlewareRegistered = false;
 
     #[Override]
     public function configurePackage(Package $package): void
@@ -166,9 +183,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         $this->registerPageCacheDisk();
 
         $this->app->singleton(HtmlCachePathResolver::class);
-        $this->app->singleton(StaticSiteGenerationDispatcher::class, HtmlCacheStaticSiteGenerationDispatcher::class);
         $this->app->singleton(HtmlCacheStore::class);
-        $this->app->singleton(FrontendOutputCacheInvalidator::class, HtmlFrontendOutputCacheInvalidator::class);
         $this->app->singleton(HtmlCacheHitBuffer::class);
         $this->app->singleton(CachePurger::class, function (): CachePurger {
             return match (config('capell-html-cache.purge.driver')) {
@@ -182,27 +197,15 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         $this->app->singleton(StaticSiteExtensionRegistry::class);
         $this->app->singleton(StaticSiteRequestObserver::class);
         $this->app->tag([StaticSiteRequestObserver::class], Resettable::TAG);
-        // Tagged after Core's homepage warmer, which the frontend provider registers first.
-        $this->app->tag([WarmEveryPublicPage::class], RuntimeRefreshWarmer::TAG);
-        Event::listen(ResponseReceived::class, [StaticSiteRequestObserver::class, 'record']);
-
-        if (class_exists(SiteSpecPrivacyRepaired::class)) {
-            Event::listen(SiteSpecPrivacyRepaired::class, [RemediatePrivateSiteSpecHtmlCache::class, 'handle']);
-        }
-
-        $this->callAfterResolving(PublicReadWithdrawalSteps::class, static function (PublicReadWithdrawalSteps $steps): void {
-            $steps->register(HtmlCachePublicReadWithdrawalStep::KEY, static fn () => resolve(HtmlCachePublicReadWithdrawalStep::class)());
-        });
-
         $this->app->singleton(ModelEventRegistrar::class);
         $this->app->singleton(HtmlCacheModelInvalidationObserver::class);
         $this->app->singleton(HtmlCacheWatchedModels::class);
+        $this->app->singleton(AnonymousSessionPages::class);
         $this->app->tag([HtmlCacheModelInvalidationObserver::class], Resettable::TAG);
         // Scoped so one request reuses the guard's table-installed check; the
         // lock bookkeeping that must span instances is static.
         $this->app->scoped(HtmlCachePublicationGuard::class);
         $this->app->scoped(RetrievedModelStore::class, fn (): RetrievedModelStore => new RetrievedModelStore);
-        $this->app->scoped(RenderedModelTracker::class, fn (): RenderedModelTracker => $this->app->make(RetrievedModelStore::class));
 
         if (! $this->app->bound(FrontendRouteMiddlewareRegistry::class)) {
             $this->app->singleton(FrontendRouteMiddlewareRegistry::class);
@@ -236,9 +239,9 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             return $instance;
         });
 
-        $this
-            ->registerMiddlewareAliases()
-            ->registerFrontendMiddleware();
+        // Aliases only: a route a site gave one of these keeps resolving while the extension is off,
+        // and the middleware then passes the request straight on.
+        $this->registerMiddlewareAliases();
     }
 
     #[Override]
@@ -248,12 +251,22 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             ->registerCommands()
             ->registerOptimization();
 
-        // Fail closed at boot: the cache middleware is registered unconditionally, and a throw inside
-        // bootInstalledRuntime() is swallowed by the installed-runtime lifecycle, which would leave pages
-        // cached with no invalidation hooks.
+        // Fail closed at boot: a throw inside bootInstalledRuntime() is swallowed by the
+        // installed-runtime lifecycle, which would leave pages cached with no invalidation hooks.
         if ($this->isPackageInstalled()) {
             AssertHtmlCacheInvalidationTopologyAction::run();
         }
+
+        // Not left to bootInstalledRuntime(), which does not run while the database is down: the
+        // stored pages are what a visitor still gets then.
+        if (! StoredPagesSwitch::extensionIsOff()) {
+            $this->registerFrontendMiddleware();
+        }
+
+        $enabledAtBoot = config('capell-html-cache.enabled', true) === true;
+        $this->app->terminating(static function () use ($enabledAtBoot): void {
+            StoredPagesSwitch::tidyUpAfterwards($enabledAtBoot);
+        });
     }
 
     #[Override]
@@ -264,6 +277,9 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         // provider's boot phase runs), so it is intentionally not repeated
         // here.
         $this
+            ->registerFrontendMiddleware()
+            ->registerCoreReplacements()
+            ->registerCoreListeners()
             ->registerMaintenanceStorage()
             ->registerErrorPageStorage()
             ->registerAdminBridge()
@@ -284,9 +300,32 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         return CapellCore::isPackageInstalled(self::$packageName);
     }
 
+    private static function isShownToVisitors(string $packageName): bool
+    {
+        $surfaces = resolve(CapellPackageRegistry::class)->get($packageName)->surfaces ?? ['frontend'];
+
+        return $packageName !== self::$packageName && in_array('frontend', $surfaces, true);
+    }
+
+    /**
+     * An old copy is shown until it is made again. A page that is closed once more must not wait for that: its copy
+     * was stored while everybody could read it.
+     */
+    private static function renewStoredPages(string $packageName): void
+    {
+        if ($packageName === self::GATE_PACKAGE && CapellCore::isPackageInstalled($packageName)) {
+            ClearAllHtmlCacheAction::run();
+
+            return;
+        }
+
+        resolve(FrontendOutputCacheInvalidator::class)->invalidateAll();
+    }
+
     private function registerMiddlewareAliases(): self
     {
         Route::aliasMiddleware('frontend.cache', HtmlCacheMiddleware::class);
+        Route::aliasMiddleware('frontend.model_events_start', StartModelEvents::class);
         Route::aliasMiddleware('frontend.model_events', EnsureModelEventsRegistered::class);
         Route::aliasMiddleware('frontend.no_session_cookies_on_cache', PreventSessionCookieOnCacheableRequests::class);
 
@@ -307,8 +346,75 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         return $this;
     }
 
+    /** What this package puts in place of Core's own, so it may only happen while the extension is on. */
+    private function registerCoreReplacements(): self
+    {
+        $this->app->singleton(StaticSiteGenerationDispatcher::class, HtmlCacheStaticSiteGenerationDispatcher::class);
+        $this->app->singleton(FrontendOutputCacheInvalidator::class, HtmlFrontendOutputCacheInvalidator::class);
+        $this->app->scoped(RenderedModelTracker::class, fn (): RenderedModelTracker => $this->app->make(RetrievedModelStore::class));
+        // Tagged after Core's homepage warmer, which the frontend provider registers first.
+        $this->app->tag([WarmEveryPublicPage::class], RuntimeRefreshWarmer::TAG);
+        $this->app->tag([StoredPagesWaitForMaintenanceUpgradeTask::class], StoredPagesWaitForMaintenanceUpgradeTask::TAG);
+
+        return $this;
+    }
+
+    private function registerCoreListeners(): self
+    {
+        Event::listen(ResponseReceived::class, [StaticSiteRequestObserver::class, 'record']);
+
+        if (class_exists(SiteSpecPrivacyRepaired::class)) {
+            Event::listen(SiteSpecPrivacyRepaired::class, [RemediatePrivateSiteSpecHtmlCache::class, 'handle']);
+        }
+
+        $this->callAfterResolving(PublicReadWithdrawalSteps::class, static function (PublicReadWithdrawalSteps $steps): void {
+            $steps->register(HtmlCachePublicReadWithdrawalStep::KEY, static fn () => resolve(HtmlCachePublicReadWithdrawalStep::class)());
+        });
+
+        Event::listen(MaintenanceModeDisabled::class, [RemoveCopiesLeftByMaintenance::class, 'handle']);
+
+        // Core sends this once the extension counts as off, so nothing can be stored behind the removal.
+        Event::listen(static function (PackageUninstalled $event): void {
+            if ($event->package->name === self::$packageName) {
+                RemoveStoredCopiesAction::run();
+            }
+        });
+
+        // An extension can show something on every page, such as a box in the header. One that
+        // Composer has already taken away has no manifest left to ask.
+        Event::listen(static function (PackageInstalled|PackageUninstalled $event): void {
+            if (self::isShownToVisitors($event->package->name)) {
+                self::renewStoredPages($event->package->name);
+            }
+        });
+
+        // Turning one off or on again sends no event of its own. The pages wait until the work is done: before that a
+        // visitor or a queue worker could still store one with the extension as it was. One that failed to start is
+        // off too. An installation has its own event above.
+        Event::listen('eloquent.updated: ' . CapellExtension::class, static function (CapellExtension $extension): void {
+            $off = [ExtensionStatusEnum::Disabled, ExtensionStatusEnum::Failed];
+            $before = $extension->getOriginal('status');
+            $turnedOn = $extension->status === ExtensionStatusEnum::Enabled && in_array($before, $off, true);
+            $turnedOff = $before === ExtensionStatusEnum::Enabled && in_array($extension->status, $off, true);
+            $name = $extension->composer_name;
+
+            if (($turnedOn || $turnedOff) && self::isShownToVisitors($name)) {
+                // The last of one name runs, so the gate has its own: another extension must not take its place.
+                $task = $name === self::GATE_PACKAGE ? 'capell-html-cache.gate-switched' : 'capell-html-cache.extension-switched';
+                defer(static fn () => self::renewStoredPages($name), $task, always: true);
+            }
+        });
+
+        return $this;
+    }
+
     private function registerErrorPageStorage(): self
     {
+        // With caching switched off no stored page is served, and Core renders the error page instead.
+        if (config('capell-html-cache.enabled', true) !== true) {
+            return $this;
+        }
+
         $this->app->singleton(HtmlCacheStaticErrorPageStore::class, fn (): HtmlCacheStaticErrorPageStore => new HtmlCacheStaticErrorPageStore(
             $this->app->make(HtmlCacheStore::class),
             $this->app->make(HtmlCachePublicationGuard::class),
@@ -323,6 +429,12 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
 
     private function registerFrontendMiddleware(): self
     {
+        if ($this->frontendMiddlewareRegistered) {
+            return $this;
+        }
+
+        $this->frontendMiddlewareRegistered = true;
+
         $this->callAfterResolving(
             FrontendRouteMiddlewareRegistry::class,
             function (FrontendRouteMiddlewareRegistry $registry): void {
@@ -347,6 +459,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             ])
             ->insertAfter('web', [
                 'frontend.cache',
+                'frontend.model_events_start',
             ])
             ->insertAfter('frontend.anonymous_cacheable_render', [
                 'frontend.model_events',
@@ -595,7 +708,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             return;
         }
 
-        ClearCachedUrlsForSurrogateKeysAction::dispatch($surrogateKeys)->afterCommit();
+        ClearCachedUrlsForSurrogateKeysAction::queue($surrogateKeys);
     }
 
     private function pageUrlFullUrl(PageUrl $pageUrl): ?string

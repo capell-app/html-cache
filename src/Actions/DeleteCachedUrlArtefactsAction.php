@@ -42,6 +42,9 @@ final class DeleteCachedUrlArtefactsAction
         if (! $paths->hasSafeKey($request)) {
             return false;
         }
+        // Callers pass the path of every record the URL shows, so a large page repeats one path
+        // hundreds of times, and each path adds conditions to a query below.
+        $storedPaths = array_values(array_unique($storedPaths));
         $domainDirectory = $paths->rootForRequest($request, $siteDomain);
         $files = [
             $paths->pathForRequestUrl($request, $siteDomain),
@@ -146,7 +149,11 @@ final class DeleteCachedUrlArtefactsAction
                     }
                 });
             }
-            $rows = $query->get();
+            // An address has a row for every record its page shows, and they all name the same files.
+            // Compared here, not with DISTINCT: MySQL would take /About and /about for one path.
+            $rows = $query
+                ->get($model === StaleCachedUrl::class ? ['url', 'path', 'cache_path', 'error_cache_path'] : ['url', 'path'])
+                ->unique(static fn (CachedModelUrl|StaleCachedUrl $row): string => json_encode($row->getAttributes(), JSON_THROW_ON_ERROR));
             foreach ($rows as $row) {
                 if ($row instanceof StaleCachedUrl) {
                     foreach ([$row->cache_path, $row->error_cache_path] as $file) {

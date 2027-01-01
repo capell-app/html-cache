@@ -273,13 +273,13 @@
     },
     "marketplace": {
         "summary": "Public pages served from stored copies, refreshed only where content changed, with a cached pages list and maintenance pages.",
-        "description": "Keep the public side of your site quick when visitors arrive in bursts. Anonymous visits are answered from stored page files, most saves refresh only the addresses they touch, and signed-in editors always see the live site. Your admin panel gains a cached pages list, an uncached pages report, dashboard cards and ready-made holding pages for planned maintenance.",
+        "description": "Keep the public side of your site quick when visitors arrive in bursts. Anonymous visits are answered from stored page files, most saves refresh only the addresses they touch, and by default a change shows on the site as soon as you save it. Your admin panel gains a cached pages list, an uncached pages report, dashboard cards and ready-made holding pages for planned maintenance.",
         "problem": "Busy periods slow the site because every visit rebuilds the page.",
-        "outcome": "Visitors get stored pages and editors still see live ones.",
+        "outcome": "Visitors get stored pages, and a page you change is renewed when you save it.",
         "faq": [
             {
                 "question": "Will editors see an old copy of a page they just changed?",
-                "answer": "No. Signed-in people always see the live page, so editors previewing a change never get a stale copy. Only visitors who are not signed in get the stored copy."
+                "answer": "Not by default. The old copy is taken away as part of your save, so the next visit shows the change. Only if your developer has chosen to refresh pages in batches can it take a few minutes. Signed-in people read the same stored copy, with their own parts such as an account menu filled in, and preview links always show the live page."
             },
             {
                 "question": "When I change something, how much of the cache is cleared?",

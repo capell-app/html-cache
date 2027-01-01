@@ -8,6 +8,7 @@ use Capell\Core\Models\SiteDomain;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
+use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 
 final class HtmlCachePathResolver
 {
@@ -85,6 +86,21 @@ final class HtmlCachePathResolver
         try {
             return $this->relativePathForRequest($url instanceof Request ? $url : Request::create($url)) !== null;
         } catch (BadRequestException) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the application answers at the address's host. It refuses one outside its trusted hosts, such as that
+     * of a domain that was switched off, so no page can be stored there any more.
+     */
+    public function hasTrustedHost(string $url): bool
+    {
+        try {
+            Request::create($url)->getHost();
+
+            return true;
+        } catch (SuspiciousOperationException) {
             return false;
         }
     }

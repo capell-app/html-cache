@@ -8,19 +8,18 @@ use Capell\Core\Contracts\Pageable;
 use Capell\Core\Enums\PublishVisibilityStateEnum;
 use Capell\Core\Facades\CapellCore;
 use Capell\Core\Models\Contracts\Publishable;
+use Capell\Core\Models\Media;
 use Capell\Core\Models\Page;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\Translation;
 use Capell\Core\Octane\Resettable;
 use Capell\Core\Support\TableName;
-use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
-use Capell\HtmlCache\Actions\ClearCachedUrlsForModelAction;
-use Capell\HtmlCache\Actions\MarkCachedUrlsForModelStaleAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlsForSiteStaleAction;
-use Capell\HtmlCache\Actions\WithdrawCachedUrlsForModelAction;
 use Capell\HtmlCache\Support\Cache\HtmlCacheWatchedModels;
+use Capell\HtmlCache\Support\Cache\OutdatedStoredPages;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
 final class HtmlCacheModelInvalidationObserver implements Resettable
 {
@@ -53,7 +52,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
     public function created(Model $model): void
     {
         if ($this->requiresImmediateGlobalInvalidation($model)) {
-            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+            $this->outdated()->clearAll($model);
 
             return;
         }
@@ -66,7 +65,8 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             return;
         }
 
-        $this->dispatchClearCachedUrlsForModel($model);
+        $this->clearPagesShowing($model);
+        $this->clearPagesShowingOwner($model);
     }
 
     /**
@@ -84,13 +84,13 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
     public function updated(Model $model): void
     {
         if ($this->requiresImmediateGlobalInvalidation($model)) {
-            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+            $this->outdated()->clearAll($model);
 
             return;
         }
 
         if ($this->withdrawsSiteWideContent($model)) {
-            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+            $this->outdated()->clearAll($model);
 
             return;
         }
@@ -99,7 +99,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             if (! $this->isPublic($model)) {
                 // Withdrawal: a stale-marked file stays readable by the web
                 // server, so the page's URLs and its dependants are removed.
-                $this->dispatchWithdrawModel($model);
+                $this->withdrawModel($model);
 
                 return;
             }
@@ -107,7 +107,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             if (! $this->isPublic($this->previousState($model))) {
                 // Publication adds the page to listings and menus that do not
                 // record it yet, so their dependants cannot be targeted.
-                ClearAllHtmlCacheAction::dispatch()->afterCommit();
+                $this->outdated()->clearAll($model);
 
                 return;
             }
@@ -122,13 +122,13 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
                 return;
             }
 
-            $this->dispatchClearCachedUrlsForModel($model);
+            $this->clearPagesShowing($model);
 
             return;
         }
 
         if ($model instanceof Site && $model->wasChanged('theme_id')) {
-            $this->dispatchMarkSiteCachedUrlsStale($model);
+            $this->refreshPagesOfSite($model);
 
             return;
         }
@@ -141,7 +141,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             return;
         }
 
-        $this->dispatchClearCachedUrlsForModel($model);
+        $this->clearPagesShowing($model);
     }
 
     /**
@@ -159,7 +159,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
     public function deleted(Model $model): void
     {
         if ($this->requiresImmediateGlobalInvalidation($model) || $model instanceof Site) {
-            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+            $this->outdated()->clearAll();
 
             return;
         }
@@ -168,11 +168,18 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             return;
         }
 
+        if ($model instanceof Publishable && $model instanceof Pageable) {
+            // As when it is hidden: a copy that is only marked for renewal is still served.
+            $this->withdrawModel($model);
+
+            return;
+        }
+
         if (! $this->shouldInvalidateForModel($model) && ! $this->watchedModels()->watches($model)) {
             return;
         }
 
-        $this->dispatchClearCachedUrlsForModel($model);
+        $this->clearPagesShowing($model);
     }
 
     /**
@@ -230,22 +237,37 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
         return $this->capellModelClasses;
     }
 
-    private function dispatchClearCachedUrlsForModel(Model $model): void
+    private function clearPagesShowing(Model $model): void
     {
-        $morphClass = $model->getMorphClass();
         $modelKey = $this->integerModelKey($model);
 
-        if ($modelKey === null) {
-            return;
+        if ($modelKey !== null) {
+            $this->outdated()->modelChanged($model->getMorphClass(), $modelKey, $model);
         }
+    }
 
-        if (config('capell-html-cache.invalidation.mode', 'instant') === 'scheduled') {
-            MarkCachedUrlsForModelStaleAction::dispatch($morphClass, $modelKey)->afterCommit();
+    /**
+     * What is new is in no stored page yet: a first picture, item or words of a widget show where their owner does.
+     * A page in another language has an address of its own, which clears what is stored for it.
+     */
+    private function clearPagesShowingOwner(Model $model): void
+    {
+        $attributes = $model->getAttributes();
+        [$type, $key] = match (true) {
+            $model instanceof Translation => [$attributes['translatable_type'] ?? null, $attributes['translatable_id'] ?? null],
+            $model instanceof Media => [$attributes['model_type'] ?? null, $attributes['model_id'] ?? null],
+            // An item of a widget, for one page or for every page with the widget.
+            $model->getTable() === TableName::resolve('widget_assets') => isset($attributes['pageable_id'])
+                ? [$attributes['pageable_type'] ?? null, $attributes['pageable_id']]
+                : ['widget', $attributes['widget_id'] ?? null],
+            default => [null, null],
+        };
 
-            return;
+        $isPageInAnotherLanguage = $model instanceof Translation && is_string($type) && is_a(Relation::getMorphedModel($type) ?? $type, Pageable::class, true);
+
+        if (is_string($type) && is_numeric($key) && ! $isPageInAnotherLanguage) {
+            $this->outdated()->modelChanged($type, (int) $key, $model);
         }
-
-        ClearCachedUrlsForModelAction::dispatch($morphClass, $modelKey)->afterCommit();
     }
 
     private function integerModelKey(Model $model): ?int
@@ -255,7 +277,7 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
         return is_numeric($modelKey) ? (int) $modelKey : null;
     }
 
-    private function dispatchMarkSiteCachedUrlsStale(Site $site): void
+    private function refreshPagesOfSite(Site $site): void
     {
         $siteId = $this->integerModelKey($site);
 
@@ -263,7 +285,13 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
             return;
         }
 
-        MarkCachedUrlsForSiteStaleAction::dispatch($siteId)->afterCommit();
+        if (config('capell-html-cache.invalidation.mode', 'instant') === 'scheduled') {
+            $this->outdated()->note('site:' . $siteId, static fn (): int => MarkCachedUrlsForSiteStaleAction::run($siteId));
+
+            return;
+        }
+
+        $this->outdated()->clearSurrogateKeys(['site-' . $siteId]);
     }
 
     private function isTimestampOnlyUpdate(Model $model): bool
@@ -311,25 +339,30 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
 
         if ($model->wasChanged(['visible_from', 'visible_until'])) {
             if (! $this->isPublic($model)) {
-                $this->dispatchWithdrawModel($model);
+                $this->withdrawModel($model);
 
                 return true;
             }
 
             if (! $this->isPublic($this->previousState($model))) {
-                ClearAllHtmlCacheAction::dispatch()->afterCommit();
+                $this->outdated()->clearAll($model);
 
                 return true;
             }
         }
 
         if ($this->isPublic($model) && $model->wasChanged(self::LISTING_ATTRIBUTES)) {
-            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+            $this->outdated()->clearAll($model);
 
             return true;
         }
 
         return false;
+    }
+
+    private function outdated(): OutdatedStoredPages
+    {
+        return resolve(OutdatedStoredPages::class);
     }
 
     private function watchedModels(): HtmlCacheWatchedModels
@@ -356,16 +389,16 @@ final class HtmlCacheModelInvalidationObserver implements Resettable
         return $previous;
     }
 
-    private function dispatchWithdrawModel(Model $model): void
+    private function withdrawModel(Model $model): void
     {
         $modelKey = $this->integerModelKey($model);
 
         if ($modelKey === null) {
-            ClearAllHtmlCacheAction::dispatch()->afterCommit();
+            $this->outdated()->clearAll($model);
 
             return;
         }
 
-        WithdrawCachedUrlsForModelAction::dispatch($model->getMorphClass(), $modelKey)->afterCommit();
+        $this->outdated()->withdrawModel($model->getMorphClass(), $modelKey, beingSaved: $model);
     }
 }

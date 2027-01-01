@@ -8,6 +8,7 @@ use BackedEnum;
 use Capell\Admin\Contracts\Diagnostics\SiteHealthSubpage;
 use Capell\Admin\Enums\NavigationGroupEnum;
 use Capell\Admin\Filament\Pages\SiteHealthPage;
+use Capell\Admin\Support\Notifications\FailureReason;
 use Capell\Admin\Support\SiteScope;
 use Capell\Core\Models\Site;
 use Capell\Frontend\Support\Maintenance\MaintenanceManifestStore;
@@ -21,6 +22,7 @@ use Capell\HtmlCache\Actions\PrepareSiteMaintenanceCacheAction;
 use Capell\HtmlCache\Actions\ReadMaintenancePagePreviewAction;
 use Capell\HtmlCache\Data\MaintenanceCacheDomainData;
 use Capell\HtmlCache\Data\MaintenanceCacheOverviewData;
+use Capell\HtmlCache\Data\MaintenancePreparationFailureData;
 use Capell\HtmlCache\Data\MaintenanceSiteStatusData;
 use Capell\HtmlCache\Enums\MaintenanceCacheAttentionReason;
 use Capell\HtmlCache\Enums\MaintenanceGlobalAction;
@@ -106,7 +108,7 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
             array_filter($overview->attentionReasons, static fn (MaintenanceCacheAttentionReason $reason): bool => $reason !== MaintenanceCacheAttentionReason::GenerationFailed),
         );
 
-        $sites = array_map(fn (MaintenanceSiteStatusData $site): Section => $this->siteSection($site), $overview->sites);
+        $sites = array_map($this->siteSection(...), $overview->sites);
 
         return $schema->components([
             ...array_values($global),
@@ -150,7 +152,7 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
         try {
             PrepareSiteMaintenanceCacheAction::run(auth()->user(), $siteId);
         } catch (RuntimeException $runtimeException) {
-            Notification::make()->warning()->title($runtimeException->getMessage())->send();
+            Notification::make()->warning()->title(__('capell-admin::outcome.not_done'))->body(FailureReason::of($runtimeException)->toHtml())->send();
 
             return;
         } finally {
@@ -168,7 +170,7 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
         try {
             EnableSiteMaintenanceOverrideAction::run(auth()->user(), $siteId);
         } catch (RuntimeException $runtimeException) {
-            Notification::make()->warning()->title($runtimeException->getMessage())->send();
+            Notification::make()->warning()->title(__('capell-admin::outcome.not_done'))->body(FailureReason::of($runtimeException)->toHtml())->send();
 
             return;
         } finally {
@@ -239,11 +241,11 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
                     ->label(__('capell-html-cache::admin.maintenance_failure_reason'))
                     ->state($failure?->summary)
                     ->color('danger')
-                    ->visible($failure !== null),
+                    ->visible($failure instanceof MaintenancePreparationFailureData),
                 TextEntry::make('fix_' . $site->siteId)
                     ->label(__('capell-html-cache::admin.maintenance_failure_fix'))
                     ->state($failure?->recovery)
-                    ->visible($failure !== null),
+                    ->visible($failure instanceof MaintenancePreparationFailureData),
             ]);
     }
 
@@ -295,6 +297,7 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
                 ->color('gray')
                 ->size('sm')
                 ->requiresConfirmation()
+                ->modalDescription(__('capell-html-cache::admin.maintenance_site_enable_effect'))
                 ->action(fn () => $this->enableSiteOverride($siteId)),
             MaintenanceSiteAction::DisableOverride => Action::make('disable_site_' . $siteId)
                 ->label(MaintenanceSiteAction::DisableOverride->label())
@@ -324,7 +327,7 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
                 try {
                     PrepareMaintenanceCacheAction::run(auth()->user());
                 } catch (RuntimeException $runtimeException) {
-                    Notification::make()->warning()->title($runtimeException->getMessage())->send();
+                    Notification::make()->warning()->title(__('capell-admin::outcome.not_done'))->body(FailureReason::of($runtimeException)->toHtml())->send();
 
                     return;
                 } finally {
@@ -345,11 +348,12 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
             ->icon('heroicon-o-lock-closed')
             ->authorize(fn (): bool => MaintenanceCachePermissions::canManageGlobal(auth()->user()))
             ->requiresConfirmation()
+            ->modalDescription(__('capell-html-cache::admin.maintenance_global_enable_effect'))
             ->action(function (): void {
                 try {
                     EnableGlobalMaintenanceAction::run(auth()->user());
                 } catch (RuntimeException $runtimeException) {
-                    Notification::make()->warning()->title($runtimeException->getMessage())->send();
+                    Notification::make()->warning()->title(__('capell-admin::outcome.not_done'))->body(FailureReason::of($runtimeException)->toHtml())->send();
 
                     return;
                 } finally {
@@ -371,6 +375,7 @@ class MaintenanceCachePage extends Page implements HasActions, SiteHealthSubpage
             ->color('success')
             ->authorize(fn (): bool => MaintenanceCachePermissions::canManageGlobal(auth()->user()))
             ->requiresConfirmation()
+            ->modalDescription(__('capell-html-cache::admin.maintenance_global_disable_effect'))
             ->action(function (): void {
                 try {
                     DisableGlobalMaintenanceAction::run(auth()->user());

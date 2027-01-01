@@ -213,6 +213,79 @@
                     "selector": ".fi-sidebar.fi-sidebar-open"
                 }
             ]
+        },
+        {
+            "id": "html-cache-close-up",
+            "title": "Close-up of the pages list with its Cached column.",
+            "package": "html-cache",
+            "surface": "admin",
+            "targetType": "admin-surface",
+            "target": "/admin/pages",
+            "url": "/admin/pages",
+            "required": false,
+            "scenario": "admin-index",
+            "waitFor": ".fi-ta-row:has-text(\"Studio workshop programme\") [wire\\:key$=\".column.cached\"] svg",
+            "requiredViewport": {
+                "width": 640,
+                "height": 1000
+            },
+            "colorSchemes": ["light"],
+            "closeUp": {
+                "selector": ".fi-ta",
+                "width": 640,
+                "height": 383,
+                "offsetY": 62,
+                "frame": {
+                    "ground": "navy",
+                    "part": {
+                        "x": 17,
+                        "y": 20,
+                        "width": 606,
+                        "height": 343
+                    },
+                    "focus": {
+                        "x": 28,
+                        "y": 76,
+                        "width": 584,
+                        "height": 88
+                    },
+                    "fade": ["bottom"],
+                    "zoom": 1.08
+                }
+            },
+            "useCase": "Someone choosing an extension sees the pages list with its Cached column, large enough to read on a phone.",
+            "notes": "Leads the Marketplace gallery. The frame's part and focus are CSS pixels of the capture: look at the picture after a change to the screen.",
+            "screenshotPath": "packages/html-cache/docs/screenshots/html-cache-close-up.webp",
+            "beforeWait": [
+                {
+                    "type": "click",
+                    "selector": "button[aria-label=\"Column manager\"]"
+                },
+                {
+                    "type": "click",
+                    "selector": ".fi-ta-col-manager button[wire\\:click=\"resetTableColumnManager\"]"
+                },
+                {
+                    "type": "click",
+                    "selector": ".fi-ta-col-manager input[id$=\"-cached\"]:not(:checked)"
+                },
+                {
+                    "type": "click",
+                    "selector": ".fi-ta-col-manager input[id$=\"-updated_at\"]:checked"
+                },
+                {
+                    "type": "click",
+                    "selector": ".fi-ta-col-manager-actions-ctn button:has-text(\"Apply\")"
+                },
+                {
+                    "type": "click",
+                    "selector": "button[aria-label=\"Column manager\"]"
+                },
+                {
+                    "type": "waitFor",
+                    "selector": "th:has-text(\"Cached\")"
+                }
+            ]
         }
     ],
     "fixtureCommands": [
@@ -225,6 +298,7 @@
         "html-cache-dashboard-widgets",
         "html-cache-site-health-cache-map",
         "html-cache-page-table-extension",
+        "html-cache-close-up",
         "html-cache-maintenance-page",
         "html-cache-admin-sidebar-menu-open"
     ]

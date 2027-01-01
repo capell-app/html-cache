@@ -23,6 +23,9 @@ final class FailStalledMaintenanceGenerationRunsAction
 
     public const int PENDING_LIMIT_SECONDS = 600;
 
+    /** Far longer than any site takes, so only a run without a worker reaches it. */
+    public const int STATIC_RUN_LIMIT_SECONDS = 86400;
+
     public const string ERROR_NOT_PICKED_UP = 'not_picked_up';
 
     public const string ERROR_WORKER_STOPPED = 'worker_stopped';
@@ -41,7 +44,7 @@ final class FailStalledMaintenanceGenerationRunsAction
                 'finished_at' => $now,
             ]);
 
-        // Static-site runs share this table without site ids; leave them alone.
+        // Static-site runs share this table without site ids and have their own, longer limit below.
         // The job is killed at its timeout; a run still "running" well after that has no worker.
         $workerStopped = HtmlCacheGenerationRun::query()
             ->whereNotNull('site_ids')
@@ -54,6 +57,16 @@ final class FailStalledMaintenanceGenerationRunsAction
                 'finished_at' => $now,
             ]);
 
-        return $notPickedUp + $workerStopped;
+        $staticRunStopped = HtmlCacheGenerationRun::query()
+            ->whereNull('site_ids')
+            ->where('status', HtmlCacheGenerationRun::STATUS_RUNNING)
+            ->where('updated_at', '<', $now->copy()->subSeconds(self::STATIC_RUN_LIMIT_SECONDS))
+            ->update([
+                'status' => HtmlCacheGenerationRun::STATUS_FAILED,
+                'errors' => json_encode(['job' => self::ERROR_WORKER_STOPPED]),
+                'finished_at' => $now,
+            ]);
+
+        return $notPickedUp + $workerStopped + $staticRunStopped;
     }
 }

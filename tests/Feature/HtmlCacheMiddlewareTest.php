@@ -695,6 +695,7 @@ it('sends a page whole to a visitor who holds an older copy once its gate is clo
     $gated = Request::create('https://example.test/about');
     $gated->headers->set('If-None-Match', $etag);
     $gated->attributes->set('access_gate.protected', true);
+
     app()->instance('request', $gated);
     $response = resolve(HtmlCacheMiddleware::class)->handle($gated, static fn (): Response => response('<main>sign in</main>', 200, ['Content-Type' => 'text/html']));
 
@@ -1112,6 +1113,7 @@ it('stores no page that the gate marks while it is made, and takes an older copy
 
     $request = Request::create('https://example.test/about');
     $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, $refresh);
+
     app()->instance('request', $request);
     $response = resolve(HtmlCacheMiddleware::class)->handle($request, static function (Request $request): Response {
         // The gate before a page is asked once the page is known, after the cache was read.
@@ -1126,7 +1128,7 @@ it('stores no page that the gate marks while it is made, and takes an older copy
         ->and(array_filter(Storage::disk('page_cache')->allFiles(), static fn (string $file): bool => str_ends_with($file, '.html')))->toBe([]);
 })->with(['a visit' => [false], 'a refresh of a stored page' => [true]]);
 
-it('bypasses cached html for access gate browser token requests even when authenticated cache reads are enabled', function (): void {
+it('bypasses cached html for access gate browser token requests even when authenticated cache reads are enabled', function (string $configured, string $cookie): void {
     Storage::fake('page_cache');
     config()->set('capell-html-cache.cache_skip_authenticated', false);
 
@@ -1136,7 +1138,8 @@ it('bypasses cached html for access gate browser token requests even when authen
         'path' => null,
     ]);
     $request = Request::create('https://example.test/about', Symfony\Component\HttpFoundation\Request::METHOD_GET);
-    $request->cookies->set('capell_access_gate_browser_token', 'token-value');
+    config()->set('access-gate.cookies.browser_token.name', $configured);
+    $request->cookies->set($cookie, 'token-value');
 
     app()->instance('request', $request);
     resolve(PageCache::class)->cache($this->beginCacheRender($request), response('cached html', 200, ['Content-Type' => 'text/html']));
@@ -1149,7 +1152,11 @@ it('bypasses cached html for access gate browser token requests even when authen
     capell_expect($response->getContent())->toBe('token html')
         ->and($response->headers->get('X-Frontend-Cache'))->toBeNull()
         ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store');
-});
+})->with([
+    'the cookie of one area' => ['capell_access_gate_browser_token', 'area7_capell_access_gate_browser_token'],
+    'the cookie from before each area had one' => ['capell_access_gate_browser_token', 'capell_access_gate_browser_token'],
+    'the cookie of one area, tied to the host' => ['__Host-gate', '__Host-area7_gate'],
+]);
 
 it('bypasses cache reads and writes for configured path rules', function (): void {
     Storage::fake('page_cache');
@@ -1283,6 +1290,7 @@ it('stores a public Livewire page whose Livewire script tag carries only the emp
     ]);
     session()->start();
     session()->regenerateToken();
+
     $visitorToken = csrf_token();
     $html = '<html><head></head><body><main>Sitemap</main>'
         . PublicLivewireScripts::render()

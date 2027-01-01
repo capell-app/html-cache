@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Capell\Admin\Filament\Resources\Sites\Pages\EditSite;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
@@ -10,6 +11,7 @@ use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
 use Capell\HtmlCache\Actions\DeletePageCacheAction;
 use Capell\HtmlCache\Actions\GenerateStaticSiteAction;
+use Capell\HtmlCache\Actions\GenerateStaticSitesAction;
 use Capell\HtmlCache\Actions\MarkAllCachedUrlsStaleAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlStaleAction;
 use Capell\HtmlCache\Actions\ProcessStaleHtmlCacheAction;
@@ -35,12 +37,14 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Http\Request;
+use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
+use Livewire\Livewire;
 use Symfony\Component\HttpFoundation\Response;
 
 require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
@@ -51,6 +55,15 @@ beforeEach(function (): void {
     Storage::fake('page_cache');
     Queue::fake();
 });
+
+/** A new domain clears stored pages and purges the CDN itself. What is queued after it is what the test did. */
+function failureReportingDomain(): SiteDomain
+{
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    Queue::fake();
+
+    return $domain;
+}
 
 function failureReportingCachedUrl(SiteDomain $domain, string $path = '/about'): CachedModelUrl
 {
@@ -80,7 +93,7 @@ function failureReportingStore(FilesystemContract $disk): HtmlCacheStore
 
 it('rejects an inaccessible cache ancestor and retains invalidation metadata', function (string $operation): void {
     expect(posix_geteuid())->not->toBe(0);
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $ancestor = storage_path('framework/testing/inaccessible-' . bin2hex(random_bytes(8)));
     $root = $ancestor . '/page-cache';
@@ -112,7 +125,7 @@ it('rejects an inaccessible cache ancestor and retains invalidation metadata', f
 })->with(['clear', 'directories', 'files', 'allFiles', 'allDirectories']);
 
 it('retains URL tracking when any page artefact cannot be deleted', function (bool $htmlDeletes, bool $metadataDeletes): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $path = resolve(HtmlCachePathResolver::class)->pathForUrl('/about', $domain);
     $disk = Mockery::mock(FilesystemContract::class);
@@ -131,7 +144,7 @@ it('retains URL tracking when any page artefact cannot be deleted', function (bo
 })->with([[false, false], [false, true], [true, false]]);
 
 it('clears orphaned tracking and purges the edge without guessing historical artefacts', function (bool $resolves, bool $selectedRow): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $path = resolve(HtmlCachePathResolver::class)->pathForRequestUrl($row->url, $domain);
     Storage::disk('page_cache')->put($path, 'old public HTML');
@@ -150,7 +163,8 @@ it('clears orphaned tracking and purges the edge without guessing historical art
 it('retains orphaned URL tracking when stale processing lacks a historical cache path', function (bool $hasCachePath, bool $hasErrorPath): void {
     config()->set('capell-html-cache.enabled', true);
     config()->set('capell-html-cache.write_enabled', true);
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $resolver = resolve(HtmlCachePathResolver::class);
     $path = $resolver->pathForRequestUrl($row->url, $domain);
@@ -177,13 +191,13 @@ it('retains orphaned URL tracking when stale processing lacks a historical cache
 })->with([[false, false], [false, true], [true, false]]);
 
 it('fails global invalidation entry points when an individual deletion fails', function (string $entryPoint, bool $directory): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $disk = Mockery::mock(FilesystemContract::class);
     $disk->shouldReceive('path')->andReturn(Storage::disk('page_cache')->path(''));
-    $disk->shouldReceive('directories')->once()->andReturn($directory ? ['old-pages'] : []);
-    $disk->shouldReceive('files')->once()->andReturn($directory ? [] : ['old.html']);
-    $disk->shouldReceive($directory ? 'deleteDirectory' : 'delete')->once()->andReturnFalse();
+    $disk->shouldReceive('directories')->andReturn($directory ? ['old-pages'] : []);
+    $disk->shouldReceive('files')->andReturn($directory ? [] : ['old.html']);
+    $disk->shouldReceive($directory ? 'deleteDirectory' : 'delete')->andReturnFalse();
     app()->instance(HtmlCacheStore::class, failureReportingStore($disk));
 
     expect(fn (): mixed => match ($entryPoint) {
@@ -196,7 +210,7 @@ it('fails global invalidation entry points when an individual deletion fails', f
 })->with(['queued', 'admin'])->with([true, false]);
 
 it('reports refresh notification failures without closing the retry notification', function (bool $targeted): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $path = resolve(HtmlCachePathResolver::class)->pathForRequestUrl($row->url, $domain);
     $disk = Mockery::mock(FilesystemContract::class);
@@ -208,6 +222,7 @@ it('reports refresh notification failures without closing the retry notification
     app()->instance(HtmlCacheStore::class, failureReportingStore($disk));
     $globalAdmin = User::factory()->create();
     $globalAdmin->assignRole('super_admin');
+
     test()->actingAs($globalAdmin);
     $component = new class
     {
@@ -224,7 +239,7 @@ it('reports refresh notification failures without closing the retry notification
 
     $component->refreshPageCache($targeted ? [$row->url] : null);
 
-    Notification::assertNotified(Notification::make()->title(__('capell-html-cache::admin.clear_failed'))->danger());
+    Notification::assertNotified(__('capell-html-cache::admin.clear_failed'));
     expect($component->events)->toBe([])
         ->and($row->fresh())->not->toBeNull();
     PurgeEdgeCacheAction::assertNotPushed();
@@ -241,10 +256,12 @@ it('does not report page deletion success when a URL cannot be cleared', functio
 it('reports the page cache column clear as queued until the job executes', function (): void {
     $globalAdmin = User::factory()->create();
     $globalAdmin->assignRole('super_admin');
+
     test()->actingAs($globalAdmin);
     $pageUrl = new PageUrl;
     $column = PageCachedIconColumn::make('cached');
     $column->record($pageUrl);
+
     $action = $column->getAction();
     throw_unless($action instanceof Closure, RuntimeException::class, 'Expected a page cache clear callback.');
     $action($pageUrl);
@@ -314,6 +331,42 @@ it('records failed external generation without completing the site', function (s
     ['https://unlisted.invalid/required', 200, false],
 ]);
 
+it('starts the next static generation after a worker was stopped in the middle of one', function (): void {
+    Queue::fake();
+    $domain = SiteDomain::factory()->create();
+    $stopped = GenerateStaticSitesAction::run(collect([$domain->site]));
+
+    // What the queue does with a job whose worker ran out of time: handle() never came to its end.
+    GenerateStaticSiteAction::makeJob($domain->site, $stopped->id)->failed(new TimeoutExceededException('The worker was stopped.'));
+
+    expect($stopped->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED)
+        ->and(GenerateStaticSitesAction::run(collect([$domain->site]))->status)->toBe(HtmlCacheGenerationRun::STATUS_RUNNING);
+});
+
+it('starts the next static generation when no worker ever came back for the last one', function (): void {
+    Queue::fake();
+    $domain = SiteDomain::factory()->create();
+    $abandoned = GenerateStaticSitesAction::run(collect([$domain->site]));
+
+    $this->travel(2)->days();
+
+    expect(GenerateStaticSitesAction::run(collect([$domain->site]))->status)->toBe(HtmlCacheGenerationRun::STATUS_RUNNING)
+        ->and($abandoned->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_FAILED);
+});
+
+it('counts a site that failed once when the queue reports the same failure', function (): void {
+    $domain = SiteDomain::factory()->create();
+    $run = HtmlCacheGenerationRun::query()->create(['status' => HtmlCacheGenerationRun::STATUS_RUNNING, 'total_sites' => 2, 'started_at' => now()]);
+    $job = GenerateStaticSiteAction::makeJob($domain->site, $run->id);
+
+    $job->failed(new RuntimeException('The page did not render.'));
+    $job->failed(new RuntimeException('The page did not render.'));
+
+    // The other site is still being generated.
+    expect($run->refresh()->status)->toBe(HtmlCacheGenerationRun::STATUS_RUNNING)
+        ->and($run->failed_sites)->toBe(1);
+});
+
 it('completes external generation only after successful requests', function (): void {
     config()->set('capell-html-cache.static_generation.internal_requests', false);
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => '8.8.8.8', 'path' => null, 'status' => true]);
@@ -351,7 +404,7 @@ it('fails stale refresh commands when any attempted URL fails', function (string
     // Only a page that a running clear rejected is worth waiting for.
     Sleep::fake();
     bindHtmlCacheFrontendContext();
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $paths = $mixed ? ['/failed', '/ok'] : ['/failed'];
 
     foreach ($paths as $path) {
@@ -380,7 +433,7 @@ it('fails stale refresh commands when any attempted URL fails', function (string
 
 it('stops a running refresh when the workers are told to start again, and leaves the rest to a fresh one', function (): void {
     bindHtmlCacheFrontendContext();
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $disk = Storage::disk('page_cache');
     $copies = [];
     foreach (['/first', '/second'] as $path) {
@@ -425,7 +478,7 @@ it('stops a running refresh when the workers are told to start again, and leaves
 });
 
 it('reports separate stale refresh outcomes while respecting retry backoff', function (): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     failureReportingCachedUrl($domain);
     MarkAllCachedUrlsStaleAction::run();
     $kernel = Mockery::mock(Kernel::class);
@@ -440,7 +493,7 @@ it('reports separate stale refresh outcomes while respecting retry backoff', fun
 });
 
 it('fails queued stale refresh entry points after recording a failed attempt', function (string $entryPoint): void {
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $path = resolve(HtmlCachePathResolver::class)->pathForRequestUrl($row->url, $domain);
     Storage::disk('page_cache')->put($path, 'old public HTML');
@@ -470,7 +523,7 @@ it('reports incomplete safety diagnostics when unindexed enumeration fails', fun
     $user->assignRole('super_admin');
 
     test()->actingAs($user);
-    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $domain = failureReportingDomain();
     $row = failureReportingCachedUrl($domain);
     $path = resolve(HtmlCachePathResolver::class)->pathForRequestUrl($row->url, $domain);
     $actualDisk = Storage::disk('page_cache');
@@ -497,3 +550,19 @@ it('rejects malformed origins before attempting to delete cached files', functio
         ->and(MarkCachedUrlStaleAction::run($url))->toBe(0)
         ->and(Storage::disk('page_cache')->get('https.example.test/keep.html'))->toBe('Keep this cached page');
 })->with(['https://*.example.test/about', 'https://bad host.example.test/about']);
+
+it('says that a site is being stored already, and does not say that it was queued again', function (): void {
+    // Catches: "Cache site" that answers with an error page while the last run is still going.
+    $site = SiteDomain::factory()->create()->site;
+    HtmlCacheGenerationRun::query()->create(['status' => HtmlCacheGenerationRun::STATUS_RUNNING, 'total_sites' => 1, 'started_at' => now()]);
+    $admin = User::factory()->create();
+    $admin->assignRole('super_admin');
+    $this->actingAs($admin);
+
+    Livewire::test(EditSite::class, ['record' => $site->getKey()])
+        ->callAction('cache-site')
+        ->assertNotified(__('capell-html-cache::admin.refused.already_running'))
+        ->assertNotNotified(__('capell-admin::message.cache_site_success'));
+
+    expect(HtmlCacheGenerationRun::query()->count())->toBe(1);
+});

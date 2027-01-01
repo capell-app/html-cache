@@ -19,7 +19,7 @@
         ]
     },
     {
-        "claim": "Signed-in people always see the live page, so editors previewing a change never get a stale copy.",
+        "claim": "Signed-in people get the same stored copy, and the parts that belong to them, such as an account menu, are filled in per visit.",
         "evidence": [
             "src/Http/Middleware/HtmlCacheMiddleware.php",
             "config/capell-html-cache.php"

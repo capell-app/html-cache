@@ -7,6 +7,7 @@ namespace Capell\HtmlCache\Actions;
 use Capell\HtmlCache\Enums\HtmlCacheRenderLockStatus;
 use Capell\HtmlCache\Support\Cache\HtmlCacheLockFile;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
+use Capell\HtmlCache\Support\Cache\UnwritableFolder;
 use Closure;
 use Illuminate\Http\Request;
 use Lorisleiva\Actions\Concerns\AsFake;
@@ -30,7 +31,7 @@ final class RenderCoalescedHtmlCacheMissAction
                 . '.render-' . hash('sha256', $request->fullUrl());
             $handle = $this->acquire($path);
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return HtmlCacheRenderLockStatus::Unavailable;
         }

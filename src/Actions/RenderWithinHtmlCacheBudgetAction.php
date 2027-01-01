@@ -7,6 +7,7 @@ namespace Capell\HtmlCache\Actions;
 use Capell\HtmlCache\Enums\HtmlCacheRenderLockStatus;
 use Capell\HtmlCache\Support\Cache\HtmlCacheLockFile;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
+use Capell\HtmlCache\Support\Cache\UnwritableFolder;
 use Closure;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Sleep;
@@ -43,7 +44,7 @@ final class RenderWithinHtmlCacheBudgetAction
             $slot = $this->acquireSlot();
         } catch (Throwable $throwable) {
             // Never turn a lock-file fault into a visitor outage.
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return $render();
         }

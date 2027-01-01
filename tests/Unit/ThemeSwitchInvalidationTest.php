@@ -11,9 +11,10 @@ use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Models\Theme;
 use Capell\HtmlCache\Models\CachedModelUrl;
-use Capell\HtmlCache\Models\StaleCachedUrl;
 use Capell\HtmlCache\Observers\HtmlCacheModelInvalidationObserver;
+use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 uses(HtmlCacheTestCase::class);
@@ -24,7 +25,7 @@ uses(HtmlCacheTestCase::class);
  * Cached URLs are keyed by cacheable_type/cacheable_id (the page-like model
  * that rendered them), so the generic per-model observer path never touches
  * Page-cacheable rows when only the owning Site changes — a latent
- * staleness bug this wave closes via MarkCachedUrlsForSiteStaleAction.
+ * staleness bug this wave closes by clearing the pages of the whole site.
  */
 
 function themeSwitchInvalidationSite(string $key): Site
@@ -68,7 +69,8 @@ function themeSwitchInvalidationSite(string $key): Site
     ]);
 }
 
-it('marks every cached url for the site stale when its theme changes', function (): void {
+it('leaves no page in the old theme when the theme of a site changes', function (): void {
+    Storage::fake('page_cache');
     $site = themeSwitchInvalidationSite('marks-stale');
     CapellCore::registerModels([Site::class, Page::class]);
 
@@ -117,6 +119,9 @@ it('marks every cached url for the site stale when its theme changes', function 
         'cacheable_id' => $page->getKey(),
     ]);
 
+    $file = resolve(HtmlCachePathResolver::class)->pathForUrl('/page', $siteDomain);
+    Storage::disk('page_cache')->put($file, 'page in the old theme');
+
     $newThemeBlueprint = Blueprint::query()->forceCreate([
         'name' => 'Theme',
         'type' => 'theme',
@@ -138,7 +143,8 @@ it('marks every cached url for the site stale when its theme changes', function 
 
     $observer->updatedFromEvent('eloquent.updated: ' . $site::class, [$site]);
 
-    expect(StaleCachedUrl::query()->where('url', 'https://theme-switch-marks-stale.test/page')->where('reason', 'site_theme_switched')->exists())->toBeTrue();
+    Storage::disk('page_cache')->assertMissing($file);
+    expect(CachedModelUrl::query()->where('url', 'https://theme-switch-marks-stale.test/page')->exists())->toBeFalse();
 });
 
 it('leaves the cache untouched when a site attribute unrelated to its theme changes', function (): void {

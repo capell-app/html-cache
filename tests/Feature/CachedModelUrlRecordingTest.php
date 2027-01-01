@@ -11,7 +11,6 @@ use Capell\Core\Models\SiteDomain;
 use Capell\Core\Models\Translation;
 use Capell\Frontend\Support\Routing\FrontendRouteMiddlewareRegistry;
 use Capell\HtmlCache\Actions\ClaimStaleCachedUrlAction;
-use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlsForModelAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlsForModelStaleAction;
@@ -26,6 +25,7 @@ use Capell\HtmlCache\Jobs\RegisterCachedModelUrlsJob;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Models\StaleCachedUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
+use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\ModelServing\RetrievedModelStore;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Carbon\CarbonImmutable;
@@ -196,6 +196,23 @@ it('configures cached model url registration retries and backoff', function (): 
         ->and($job->backoff())->toBe([1, 5, 15, 30]);
 });
 
+it('still notes a page from a job that an earlier version put in the queue', function (): void {
+    $page = Page::factory()->withTranslations()->createOne();
+    // What an earlier version stored in the queue says nothing of the withdrawals before the page was made.
+    $queued = array_filter(
+        new RegisterCachedModelUrlsJob('https://example.test/about', [$page->getMorphClass() => [$page->id]], CarbonImmutable::now())->__serialize(),
+        static fn (string $name): bool => ! str_ends_with($name, 'withdrawalsBefore'),
+        ARRAY_FILTER_USE_KEY,
+    );
+    $job = new ReflectionClass(RegisterCachedModelUrlsJob::class)->newInstanceWithoutConstructor();
+    $job->__unserialize($queued);
+    $this->travel(10)->seconds();
+
+    $job->handle();
+
+    expect(CachedModelUrl::query()->where('url', 'https://example.test/about')->pluck('cacheable_id')->all())->toBe([$page->id]);
+});
+
 it('clears cached files and table rows for a url', function (): void {
     Storage::fake('page_cache');
 
@@ -233,23 +250,27 @@ it('clears cached files and table rows for a url', function (): void {
         ->and(CachedModelUrl::query()->where('url', $url)->exists())->toBeFalse();
 });
 
-it('queues page and page url lifecycle invalidation durably', function (): void {
+it('takes stored pages away when a page or an address comes or goes, without a queue worker', function (): void {
+    Storage::fake('page_cache');
     $siteDomain = SiteDomain::factory()->create([
         'scheme' => 'https',
         'domain' => 'durable-invalidation.test',
         'path' => null,
     ]);
-
     Queue::fake();
+    $disk = Storage::disk('page_cache');
+    $home = resolve(HtmlCachePathResolver::class)->pathForUrl('/', $siteDomain);
+    $address = resolve(HtmlCachePathResolver::class)->pathForUrl('/durable', $siteDomain);
 
+    // A new page can show anywhere, in a menu or a list.
+    $disk->put($home, 'home page without the new page');
     $page = Page::factory()
         ->recycle($siteDomain->site)
         ->withTranslations()
         ->create();
+    $disk->assertMissing($home);
 
-    ClearAllHtmlCacheAction::assertPushed();
-
-    Queue::fake();
+    $disk->put($address, 'not found');
 
     $pageUrl = PageUrl::factory()
         ->for($siteDomain->site)
@@ -258,13 +279,12 @@ it('queues page and page url lifecycle invalidation durably', function (): void 
         ->create([
             'url' => '/durable',
         ]);
+    $disk->assertMissing($address);
 
-    ClearCachedUrlAction::assertPushed();
+    $disk->put($address, 'the page');
 
-    Queue::fake();
     $pageUrl->delete();
-
-    ClearCachedUrlAction::assertPushed();
+    $disk->assertMissing($address);
 });
 
 it('clears cached files and table rows for invalidated site surrogate keys', function (): void {
@@ -436,6 +456,7 @@ it('does not carry the records of a page that could not be noted into the next p
     [$siteDomain, $page] = htmlCacheCreateDomainAndPage();
     $request = Request::create('https://example.test/first');
     $request->attributes->set(HtmlCacheMiddleware::SYNTHETIC_RENDER_ATTRIBUTE, true);
+
     app()->instance('request', $request);
     $store = new RetrievedModelStore;
 
@@ -457,6 +478,31 @@ it('does not carry the records of a page that could not be noted into the next p
         ->toContain($siteDomain->getMorphClass())
         ->not->toContain($page->getMorphClass());
 });
+
+it('keeps a page visited right after a change, and not one that was being made during it', function (bool $changesDuringTheRender): void {
+    Storage::fake('page_cache');
+    config()->set('capell-html-cache.model_event_registration_mode', 'sync');
+    bindHtmlCacheFrontendContext();
+    [, $page] = htmlCacheCreateDomainAndPage();
+    $url = 'https://example.test/about';
+    $guard = resolve(HtmlCachePublicationGuard::class);
+    $change = static fn () => $guard->fence([], [HtmlCachePublicationGuard::modelKey($page->getMorphClass(), $page->id)]);
+    $change();
+
+    $request = Request::create($url);
+    app()->instance('request', $request);
+    $guard->capture($request);
+    resolve(EnsureModelEventsRegistered::class)->handle($request, static function () use ($page, $change, $changesDuringTheRender): SymfonyResponse {
+        resolve(RetrievedModelStore::class)->track($page->withoutRelations());
+        if ($changesDuringTheRender) {
+            $change();
+        }
+
+        return new SymfonyResponse('page');
+    });
+
+    expect(CachedModelUrl::query()->where('url', $url)->exists())->toBe(! $changesDuringTheRender);
+})->with(['changed before' => [false], 'changed during' => [true]]);
 
 it('notes only what a refreshed page shows, not what the process read before it', function (): void {
     Storage::fake('page_cache');
@@ -778,7 +824,8 @@ it('deduplicates a page URL already present in tracked cache URLs', function ():
     expect(ResolveCachedUrlsForModelAction::run($page)->all())->toBe([$pageUrl->fullUrl()]);
 });
 
-it('queues a full cache clear when a trashed page is restored', function (): void {
+it('takes every stored page away when a trashed page is restored', function (): void {
+    Storage::fake('page_cache');
     $siteDomain = SiteDomain::factory()->create([
         'scheme' => 'https',
         'domain' => 'restored-page.test',
@@ -793,8 +840,10 @@ it('queues a full cache clear when a trashed page is restored', function (): voi
     $page->delete();
 
     Queue::fake();
+    $home = resolve(HtmlCachePathResolver::class)->pathForUrl('/', $siteDomain);
+    Storage::disk('page_cache')->put($home, 'home page without the restored page');
 
     $page->restore();
 
-    ClearAllHtmlCacheAction::assertPushed();
+    Storage::disk('page_cache')->assertMissing($home);
 });

@@ -141,7 +141,7 @@ it('refuses cache operations through a symlinked port directory', function (stri
         } elseif ($operation === 'publish') {
             expect(fn (): PageCache => resolve(PageCache::class))->toThrow(RuntimeException::class);
         } elseif (in_array($operation, ['put', 'replace'], true)) {
-            expect(fn () => PublishesHtmlCacheArtefacts::write(static fn (PublicArtefactPermit $permit) => resolve(HtmlCacheStore::class)->{$operation}($permit, $relative, 'escaped')))->toThrow(RuntimeException::class);
+            expect(fn (): bool => PublishesHtmlCacheArtefacts::write(static fn (PublicArtefactPermit $permit) => resolve(HtmlCacheStore::class)->{$operation}($permit, $relative, 'escaped')))->toThrow(RuntimeException::class);
         } else {
             File::ensureDirectoryExists($outside . '/nested');
             File::put($outside . '/nested/page.html', 'keep');
@@ -320,7 +320,8 @@ it('preserves indexed orphans belonging to another site after its domain changes
         expect(resolve(PageCache::class)->cache($this->beginCacheRender($request), response('keep historical owner', headers: ['Content-Type' => 'text/html'])))->toBeTrue();
     }
 
-    $other->update(['domain' => 'moved.test']);
+    // Saved without its events: moving a site clears every stored page, and this is about the clears after it.
+    $other->updateQuietly(['domain' => 'moved.test']);
     match ($invalidation) {
         'model' => ClearCachedUrlsForModelAction::run($page),
         'page' => ClearCachedUrlsForSurrogateKeysAction::run(['page-' . $page->id]),
@@ -363,7 +364,7 @@ it('clears port copies when the disk root is reached through a symlink', functio
         File::put($base . '/outside/page.html', 'keep');
         $link = Storage::disk('page_cache')->path('~port-8081');
         expect(symlink($base . '/outside', $link))->toBeTrue();
-        expect(fn () => PublishesHtmlCacheArtefacts::write(static fn (PublicArtefactPermit $permit) => $store->put($permit, '~port-8081/page.html', 'escaped')))->toThrow(RuntimeException::class);
+        expect(fn (): bool => PublishesHtmlCacheArtefacts::write(static fn (PublicArtefactPermit $permit) => $store->put($permit, '~port-8081/page.html', 'escaped')))->toThrow(RuntimeException::class);
         expect(fn () => $store->delete('~port-8081/page.html'))->toThrow(RuntimeException::class);
         expect(fn () => $store->deleteDirectory('~port-8081'))->toThrow(RuntimeException::class);
         expect($store->portDirectories('http.linked.test'))->not->toContain('~port-8081/http.linked.test')

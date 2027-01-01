@@ -5,9 +5,9 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "2fa631a12ad42160cb02bc2a16c9cd9d252ebc00",
+                "commit": "494bbf2ba097edcfcf0340c1042c789b0163a922",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "5383678652b7d2997210f37c74d6db1da6fca54158a1c7215e0906857f1e0602",
+                    "Providers/HtmlCacheServiceProvider.php": "7703c449caeca5ab1e6d686b0fba046e25ae62f0b088bf1bb7e531655c88d6b7",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": null
@@ -246,10 +246,21 @@
                         ],
                         "shared": true
                     },
+                    "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages"
+                            }
+                        ],
+                        "shared": true
+                    },
                     "Capell\\HtmlCache\\Support\\Cache\\PageCache": {
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=d2d419ee05114d011210c9e21388c33c",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=40aa243a7b6f85f719fc9446a66276ca",
                             {
                                 "app": {
                                     "object": "Illuminate\\Foundation\\Application"
@@ -257,6 +268,17 @@
                             }
                         ],
                         "shared": false
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder"
+                            }
+                        ],
+                        "shared": true
                     },
                     "Capell\\HtmlCache\\Support\\Extensions\\ExtensionCacheSafetyResolver": {
                         "concrete": [
@@ -357,7 +379,19 @@
                         "bypass.cookies": [],
                         "bypass.headers": [],
                         "bypass.ignored_query_parameter_except_paths": "<path>",
-                        "bypass.ignored_query_parameters": [],
+                        "bypass.ignored_query_parameters": [
+                            "fbclid",
+                            "gclid",
+                            "gbraid",
+                            "wbraid",
+                            "dclid",
+                            "msclkid",
+                            "ttclid",
+                            "twclid",
+                            "li_fat_id",
+                            "mc_cid",
+                            "mc_eid"
+                        ],
                         "bypass.paths": "<path>",
                         "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
@@ -511,6 +545,17 @@
                     "capell-html-cache.bypass.headers",
                     "capell-html-cache.bypass.ignored_query_parameter_except_paths",
                     "capell-html-cache.bypass.ignored_query_parameters",
+                    "capell-html-cache.bypass.ignored_query_parameters.0",
+                    "capell-html-cache.bypass.ignored_query_parameters.1",
+                    "capell-html-cache.bypass.ignored_query_parameters.10",
+                    "capell-html-cache.bypass.ignored_query_parameters.2",
+                    "capell-html-cache.bypass.ignored_query_parameters.3",
+                    "capell-html-cache.bypass.ignored_query_parameters.4",
+                    "capell-html-cache.bypass.ignored_query_parameters.5",
+                    "capell-html-cache.bypass.ignored_query_parameters.6",
+                    "capell-html-cache.bypass.ignored_query_parameters.7",
+                    "capell-html-cache.bypass.ignored_query_parameters.8",
+                    "capell-html-cache.bypass.ignored_query_parameters.9",
                     "capell-html-cache.bypass.paths",
                     "capell-html-cache.cache_skip_authenticated",
                     "capell-html-cache.cache_ttl",
@@ -682,7 +727,7 @@
                     "Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a195b56c1a768077f32c4ee7cfe8df13",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=3619d02c6cb03e0e3876f06298476c97",
                             []
                         ]
                     ],
@@ -744,49 +789,49 @@
                     "eloquent.created: Capell\\Core\\Models\\Page": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=f35fe81fe1e12914aab9c2e771cc5ad2",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a9ba45bb762676c716d9a9d2d918e1cc",
                             []
                         ]
                     ],
                     "eloquent.created: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=311f8ddf9125c7310ae0d7eb9ba1732f",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=896b8af41d50eb304bb333351d8445be",
                             []
                         ]
                     ],
                     "eloquent.deleted: Capell\\Core\\Models\\Page": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=25e86f7a9565438c32823fd14aae5717",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=2151bc69b39271998eb7021c1c85310c",
                             []
                         ]
                     ],
                     "eloquent.deleted: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a10d59ed113d932624a0eb493714c6df",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ccf06ead88a26328dde78b67935e797",
                             []
                         ]
                     ],
                     "eloquent.deleted: Capell\\Core\\Models\\SiteDomain": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=8ce187e365fd5a934fbda0b6fe0b574b",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=04709ef264500d7d9699e68912bbd09c",
                             []
                         ]
                     ],
                     "eloquent.restored: Capell\\Core\\Models\\Page": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=cc5f57fc0cc5e603d1b3a29d192ff283",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ef0d4d8ab21ed5ce2cbe381d1c92270",
                             []
                         ]
                     ],
                     "eloquent.saved: Capell\\Core\\Models\\SiteDomain": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=6e4762a7f26d0460b01d6b40ffb7b917",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=eae49932ae54fe932c2fe102c168bef3",
                             []
                         ]
                     ],
@@ -800,7 +845,7 @@
                     "eloquent.updated: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=fffc76325b349df6edaddb7bff565ae1",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=67ab1f01170e912719840e29c85539a5",
                             []
                         ]
                     ]
@@ -815,7 +860,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a195b56c1a768077f32c4ee7cfe8df13",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=3619d02c6cb03e0e3876f06298476c97",
                                 []
                             ]
                         }
@@ -846,7 +891,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=f35fe81fe1e12914aab9c2e771cc5ad2",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a9ba45bb762676c716d9a9d2d918e1cc",
                                 []
                             ]
                         }
@@ -861,7 +906,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=25e86f7a9565438c32823fd14aae5717",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=2151bc69b39271998eb7021c1c85310c",
                                 []
                             ]
                         }
@@ -872,7 +917,7 @@
                             "before": "Capell\\Core\\Observers\\PageUrlObserver@deleted",
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a10d59ed113d932624a0eb493714c6df",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ccf06ead88a26328dde78b67935e797",
                                 []
                             ]
                         }
@@ -887,7 +932,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=8ce187e365fd5a934fbda0b6fe0b574b",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=04709ef264500d7d9699e68912bbd09c",
                                 []
                             ]
                         }
@@ -904,7 +949,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=cc5f57fc0cc5e603d1b3a29d192ff283",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ef0d4d8ab21ed5ce2cbe381d1c92270",
                                 []
                             ]
                         }
@@ -919,7 +964,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=6e4762a7f26d0460b01d6b40ffb7b917",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=eae49932ae54fe932c2fe102c168bef3",
                                 []
                             ]
                         }
@@ -1324,8 +1369,8 @@
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
                     ],
-                    "capell-admin:page-resource-widget-extender": [
-                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
+                    "capell-admin:list-tile-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PagesAwaitingCacheTile"
                     ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
@@ -1363,8 +1408,8 @@
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
                     ],
-                    "capell-admin:page-resource-widget-extender": [
-                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
+                    "capell-admin:list-tile-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PagesAwaitingCacheTile"
                     ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
@@ -1486,10 +1531,21 @@
                         ],
                         "shared": true
                     },
+                    "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages"
+                            }
+                        ],
+                        "shared": true
+                    },
                     "Capell\\HtmlCache\\Support\\Cache\\PageCache": {
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=d2d419ee05114d011210c9e21388c33c",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=40aa243a7b6f85f719fc9446a66276ca",
                             {
                                 "app": {
                                     "object": "Illuminate\\Foundation\\Application"
@@ -1497,6 +1553,17 @@
                             }
                         ],
                         "shared": false
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder"
+                            }
+                        ],
+                        "shared": true
                     },
                     "Capell\\HtmlCache\\Support\\Extensions\\ExtensionCacheSafetyResolver": {
                         "concrete": [
@@ -1578,7 +1645,19 @@
                         "bypass.cookies": [],
                         "bypass.headers": [],
                         "bypass.ignored_query_parameter_except_paths": "<path>",
-                        "bypass.ignored_query_parameters": [],
+                        "bypass.ignored_query_parameters": [
+                            "fbclid",
+                            "gclid",
+                            "gbraid",
+                            "wbraid",
+                            "dclid",
+                            "msclkid",
+                            "ttclid",
+                            "twclid",
+                            "li_fat_id",
+                            "mc_cid",
+                            "mc_eid"
+                        ],
                         "bypass.paths": "<path>",
                         "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
@@ -1732,6 +1811,17 @@
                     "capell-html-cache.bypass.headers",
                     "capell-html-cache.bypass.ignored_query_parameter_except_paths",
                     "capell-html-cache.bypass.ignored_query_parameters",
+                    "capell-html-cache.bypass.ignored_query_parameters.0",
+                    "capell-html-cache.bypass.ignored_query_parameters.1",
+                    "capell-html-cache.bypass.ignored_query_parameters.10",
+                    "capell-html-cache.bypass.ignored_query_parameters.2",
+                    "capell-html-cache.bypass.ignored_query_parameters.3",
+                    "capell-html-cache.bypass.ignored_query_parameters.4",
+                    "capell-html-cache.bypass.ignored_query_parameters.5",
+                    "capell-html-cache.bypass.ignored_query_parameters.6",
+                    "capell-html-cache.bypass.ignored_query_parameters.7",
+                    "capell-html-cache.bypass.ignored_query_parameters.8",
+                    "capell-html-cache.bypass.ignored_query_parameters.9",
                     "capell-html-cache.bypass.paths",
                     "capell-html-cache.cache_skip_authenticated",
                     "capell-html-cache.cache_ttl",
@@ -2047,9 +2137,9 @@
         "cache-enabled": {
             "source": {
                 "ref": "HEAD",
-                "commit": "2fa631a12ad42160cb02bc2a16c9cd9d252ebc00",
+                "commit": "494bbf2ba097edcfcf0340c1042c789b0163a922",
                 "providers": {
-                    "Providers/HtmlCacheServiceProvider.php": "5383678652b7d2997210f37c74d6db1da6fca54158a1c7215e0906857f1e0602",
+                    "Providers/HtmlCacheServiceProvider.php": "7703c449caeca5ab1e6d686b0fba046e25ae62f0b088bf1bb7e531655c88d6b7",
                     "Providers/MigrationMetadataServiceProvider.php": "8207558b9d62942e46aa37f83f84861cf90197acabdd703cadc381190ef39ca5"
                 },
                 "configure": "packages/html-cache/tests/Integration/Providers/Fixtures/cache-enabled.php"
@@ -2296,10 +2386,21 @@
                         ],
                         "shared": true
                     },
+                    "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages"
+                            }
+                        ],
+                        "shared": true
+                    },
                     "Capell\\HtmlCache\\Support\\Cache\\PageCache": {
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=d2d419ee05114d011210c9e21388c33c",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=40aa243a7b6f85f719fc9446a66276ca",
                             {
                                 "app": {
                                     "object": "Illuminate\\Foundation\\Application"
@@ -2307,6 +2408,17 @@
                             }
                         ],
                         "shared": false
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder"
+                            }
+                        ],
+                        "shared": true
                     },
                     "Capell\\HtmlCache\\Support\\Error\\HtmlCacheStaticErrorPageStore": {
                         "concrete": [
@@ -2415,7 +2527,19 @@
                         "bypass.cookies": [],
                         "bypass.headers": [],
                         "bypass.ignored_query_parameter_except_paths": "<path>",
-                        "bypass.ignored_query_parameters": [],
+                        "bypass.ignored_query_parameters": [
+                            "fbclid",
+                            "gclid",
+                            "gbraid",
+                            "wbraid",
+                            "dclid",
+                            "msclkid",
+                            "ttclid",
+                            "twclid",
+                            "li_fat_id",
+                            "mc_cid",
+                            "mc_eid"
+                        ],
                         "bypass.paths": "<path>",
                         "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
@@ -2568,6 +2692,17 @@
                     "capell-html-cache.bypass.headers",
                     "capell-html-cache.bypass.ignored_query_parameter_except_paths",
                     "capell-html-cache.bypass.ignored_query_parameters",
+                    "capell-html-cache.bypass.ignored_query_parameters.0",
+                    "capell-html-cache.bypass.ignored_query_parameters.1",
+                    "capell-html-cache.bypass.ignored_query_parameters.10",
+                    "capell-html-cache.bypass.ignored_query_parameters.2",
+                    "capell-html-cache.bypass.ignored_query_parameters.3",
+                    "capell-html-cache.bypass.ignored_query_parameters.4",
+                    "capell-html-cache.bypass.ignored_query_parameters.5",
+                    "capell-html-cache.bypass.ignored_query_parameters.6",
+                    "capell-html-cache.bypass.ignored_query_parameters.7",
+                    "capell-html-cache.bypass.ignored_query_parameters.8",
+                    "capell-html-cache.bypass.ignored_query_parameters.9",
                     "capell-html-cache.bypass.paths",
                     "capell-html-cache.cache_skip_authenticated",
                     "capell-html-cache.cache_ttl",
@@ -2736,7 +2871,7 @@
                     "Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a195b56c1a768077f32c4ee7cfe8df13",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=3619d02c6cb03e0e3876f06298476c97",
                             []
                         ]
                     ],
@@ -2798,49 +2933,49 @@
                     "eloquent.created: Capell\\Core\\Models\\Page": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=f35fe81fe1e12914aab9c2e771cc5ad2",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a9ba45bb762676c716d9a9d2d918e1cc",
                             []
                         ]
                     ],
                     "eloquent.created: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=311f8ddf9125c7310ae0d7eb9ba1732f",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=896b8af41d50eb304bb333351d8445be",
                             []
                         ]
                     ],
                     "eloquent.deleted: Capell\\Core\\Models\\Page": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=25e86f7a9565438c32823fd14aae5717",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=2151bc69b39271998eb7021c1c85310c",
                             []
                         ]
                     ],
                     "eloquent.deleted: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a10d59ed113d932624a0eb493714c6df",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ccf06ead88a26328dde78b67935e797",
                             []
                         ]
                     ],
                     "eloquent.deleted: Capell\\Core\\Models\\SiteDomain": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=8ce187e365fd5a934fbda0b6fe0b574b",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=04709ef264500d7d9699e68912bbd09c",
                             []
                         ]
                     ],
                     "eloquent.restored: Capell\\Core\\Models\\Page": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=cc5f57fc0cc5e603d1b3a29d192ff283",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ef0d4d8ab21ed5ce2cbe381d1c92270",
                             []
                         ]
                     ],
                     "eloquent.saved: Capell\\Core\\Models\\SiteDomain": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=6e4762a7f26d0460b01d6b40ffb7b917",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=eae49932ae54fe932c2fe102c168bef3",
                             []
                         ]
                     ],
@@ -2854,7 +2989,7 @@
                     "eloquent.updated: Capell\\Core\\Models\\PageUrl": [
                         [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=fffc76325b349df6edaddb7bff565ae1",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=67ab1f01170e912719840e29c85539a5",
                             []
                         ]
                     ]
@@ -2869,7 +3004,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a195b56c1a768077f32c4ee7cfe8df13",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Events\\FrontendSurrogateKeysInvalidated $event):void bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=3619d02c6cb03e0e3876f06298476c97",
                                 []
                             ]
                         }
@@ -2900,7 +3035,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=f35fe81fe1e12914aab9c2e771cc5ad2",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a9ba45bb762676c716d9a9d2d918e1cc",
                                 []
                             ]
                         }
@@ -2915,7 +3050,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=25e86f7a9565438c32823fd14aae5717",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=2151bc69b39271998eb7021c1c85310c",
                                 []
                             ]
                         }
@@ -2926,7 +3061,7 @@
                             "before": "Capell\\Core\\Observers\\PageUrlObserver@deleted",
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=a10d59ed113d932624a0eb493714c6df",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\PageUrl $pageUrl):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ccf06ead88a26328dde78b67935e797",
                                 []
                             ]
                         }
@@ -2941,7 +3076,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=8ce187e365fd5a934fbda0b6fe0b574b",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=04709ef264500d7d9699e68912bbd09c",
                                 []
                             ]
                         }
@@ -2958,7 +3093,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=cc5f57fc0cc5e603d1b3a29d192ff283",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Illuminate\\Database\\Eloquent\\Model $model):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=4ef0d4d8ab21ed5ce2cbe381d1c92270",
                                 []
                             ]
                         }
@@ -2973,7 +3108,7 @@
                             ],
                             "entry": [
                                 "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=6e4762a7f26d0460b01d6b40ffb7b917",
+                                "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider(Capell\\Core\\Models\\SiteDomain $siteDomain):mixed bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=eae49932ae54fe932c2fe102c168bef3",
                                 []
                             ]
                         }
@@ -3378,8 +3513,8 @@
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
                     ],
-                    "capell-admin:page-resource-widget-extender": [
-                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
+                    "capell-admin:list-tile-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PagesAwaitingCacheTile"
                     ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
@@ -3417,8 +3552,8 @@
                     "capell-admin:editor-impact-consequence-planner": [
                         "Capell\\HtmlCache\\Actions\\PlanEditorHtmlCacheConsequencesAction"
                     ],
-                    "capell-admin:page-resource-widget-extender": [
-                        "Capell\\HtmlCache\\Support\\Admin\\PageCachePageResourceWidgetExtender"
+                    "capell-admin:list-tile-extender": [
+                        "Capell\\HtmlCache\\Support\\Admin\\PagesAwaitingCacheTile"
                     ],
                     "capell-admin:page-table-extender": [
                         "Capell\\HtmlCache\\Filament\\Extenders\\PageCachePageTableExtender"
@@ -3540,10 +3675,21 @@
                         ],
                         "shared": true
                     },
+                    "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\OutdatedStoredPages"
+                            }
+                        ],
+                        "shared": true
+                    },
                     "Capell\\HtmlCache\\Support\\Cache\\PageCache": {
                         "concrete": [
                             "<package>/src/Providers/HtmlCacheServiceProvider.php",
-                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=d2d419ee05114d011210c9e21388c33c",
+                            "Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider():Capell\\HtmlCache\\Support\\Cache\\PageCache bound=Capell\\HtmlCache\\Providers\\HtmlCacheServiceProvider source=40aa243a7b6f85f719fc9446a66276ca",
                             {
                                 "app": {
                                     "object": "Illuminate\\Foundation\\Application"
@@ -3551,6 +3697,17 @@
                             }
                         ],
                         "shared": false
+                    },
+                    "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder": {
+                        "concrete": [
+                            "<vendor>/laravel/framework/src/Illuminate/Container/Container.php",
+                            "Illuminate\\Container\\Container( $container,  $parameters): bound=Illuminate\\Foundation\\Application",
+                            {
+                                "abstract": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder",
+                                "concrete": "Capell\\HtmlCache\\Support\\Cache\\UnwritableFolder"
+                            }
+                        ],
+                        "shared": true
                     },
                     "Capell\\HtmlCache\\Support\\Extensions\\ExtensionCacheSafetyResolver": {
                         "concrete": [
@@ -3632,7 +3789,19 @@
                         "bypass.cookies": [],
                         "bypass.headers": [],
                         "bypass.ignored_query_parameter_except_paths": "<path>",
-                        "bypass.ignored_query_parameters": [],
+                        "bypass.ignored_query_parameters": [
+                            "fbclid",
+                            "gclid",
+                            "gbraid",
+                            "wbraid",
+                            "dclid",
+                            "msclkid",
+                            "ttclid",
+                            "twclid",
+                            "li_fat_id",
+                            "mc_cid",
+                            "mc_eid"
+                        ],
                         "bypass.paths": "<path>",
                         "cache_skip_authenticated": false,
                         "cache_ttl": 3600,
@@ -3785,6 +3954,17 @@
                     "capell-html-cache.bypass.headers",
                     "capell-html-cache.bypass.ignored_query_parameter_except_paths",
                     "capell-html-cache.bypass.ignored_query_parameters",
+                    "capell-html-cache.bypass.ignored_query_parameters.0",
+                    "capell-html-cache.bypass.ignored_query_parameters.1",
+                    "capell-html-cache.bypass.ignored_query_parameters.10",
+                    "capell-html-cache.bypass.ignored_query_parameters.2",
+                    "capell-html-cache.bypass.ignored_query_parameters.3",
+                    "capell-html-cache.bypass.ignored_query_parameters.4",
+                    "capell-html-cache.bypass.ignored_query_parameters.5",
+                    "capell-html-cache.bypass.ignored_query_parameters.6",
+                    "capell-html-cache.bypass.ignored_query_parameters.7",
+                    "capell-html-cache.bypass.ignored_query_parameters.8",
+                    "capell-html-cache.bypass.ignored_query_parameters.9",
                     "capell-html-cache.bypass.paths",
                     "capell-html-cache.cache_skip_authenticated",
                     "capell-html-cache.cache_ttl",

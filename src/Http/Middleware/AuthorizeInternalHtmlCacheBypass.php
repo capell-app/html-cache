@@ -17,18 +17,26 @@ final class AuthorizeInternalHtmlCacheBypass
      */
     public function handle(Request $request, Closure $next): Response
     {
+        $removed = [];
         $except = config('capell-html-cache.bypass.ignored_query_parameter_except_paths', []);
         if (($request->isMethod('GET') || $request->isMethod('HEAD')) && ! $request->is(...(is_array($except) ? $except : []))) {
             $patterns = config('capell-html-cache.bypass.ignored_query_parameters', []);
             foreach (array_keys($request->query->all()) as $key) {
                 foreach (is_array($patterns) ? $patterns : [] as $pattern) {
                     if (is_string($pattern) && Str::is($pattern, (string) $key)) {
+                        // utm_ values are words of the campaign, the same for all its visitors.
+                        if (! str_starts_with(strtolower((string) $key), 'utm_')) {
+                            $removed[] = $request->query->all()[$key];
+                        }
+
                         $request->query->remove((string) $key);
                         break;
                     }
                 }
             }
         }
+
+        $request->attributes->set(HtmlCacheMiddleware::REMOVED_QUERY_VALUES_ATTRIBUTE, $removed);
 
         $headerName = config('capell-html-cache.internal_bypass.header');
         $configuredSecret = config('capell-html-cache.internal_bypass.secret');
@@ -49,6 +57,7 @@ final class AuthorizeInternalHtmlCacheBypass
 
         $shellHeaderName = config('capell-html-cache.internal_shell.header');
         $shellHeaderName = is_string($shellHeaderName) ? $shellHeaderName : '';
+
         $shellProvidedSecret = $shellHeaderName !== ''
             ? $request->headers->get($shellHeaderName)
             : null;
@@ -67,10 +76,12 @@ final class AuthorizeInternalHtmlCacheBypass
 
         $queryParameter = config('capell-html-cache.internal_bypass.query_parameter', 'without_html_cache');
         $queryParameter = is_string($queryParameter) ? $queryParameter : '';
+
         $queryAllowed = ! App::environment('production') || config('capell-html-cache.internal_bypass.allow_query_in_production', false) === true;
         if ($isAuthorized || ($queryAllowed && $queryParameter !== '' && $request->query->has($queryParameter))) {
             $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, true);
         }
+
         if (! $queryAllowed && $queryParameter !== '') {
             $request->query->remove($queryParameter);
         }

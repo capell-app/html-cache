@@ -19,6 +19,7 @@ use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -62,7 +63,7 @@ it('generates the fallback-language URLs a domain serves for untranslated pages'
 
     $visited = [];
     $totals = [];
-    (new StaticSiteGenerator($fixture['site']))->process(
+    new StaticSiteGenerator($fixture['site'])->process(
         prepare: function (int $total, SiteDomain $domain) use (&$totals): void {
             $totals[$domain->domain] = $total;
         },
@@ -94,7 +95,7 @@ it('skips redirect URLs, which answer 3xx and own no HTML', function (): void {
 
     $visited = [];
     $totals = [];
-    (new StaticSiteGenerator($fixture['site']))->process(
+    new StaticSiteGenerator($fixture['site'])->process(
         prepare: function (int $total, SiteDomain $domain) use (&$totals): void {
             $totals[$domain->domain] = $total;
         },
@@ -108,7 +109,45 @@ it('skips redirect URLs, which answer 3xx and own no HTML', function (): void {
         ->and($totals['8.8.8.8'])->toBe(2);
 });
 
+it('leaves out a page no visitor can open, and exports the rest of the site', function (int $visibleFrom, ?int $visibleUntil, bool $addressIsOn): void {
+    // Catches: one draft that ends the export of a whole site, and drafts reported as broken links after every update.
+    $fixture = staticFallbackSite();
+    Model::withoutEvents(function () use ($fixture, $visibleFrom, $visibleUntil, $addressIsOn): void {
+        $english = Language::query()->findOrFail($fixture['english']->language_id);
+        $hidden = Page::factory()->site($fixture['site'])->withTranslations($english)->createOne([
+            'visible_from' => now()->addDays($visibleFrom),
+            'visible_until' => $visibleUntil === null ? null : now()->addDays($visibleUntil),
+        ]);
+        PageUrl::factory()->page($hidden)->site($fixture['site'])->language($english)->createOne(['url' => '/hidden', 'status' => $addressIsOn]);
+    });
+    app()->instance(StaticSiteExtensionRegistry::class, new StaticSiteExtensionRegistry);
+    config(['capell-html-cache.static_generation.internal_requests' => false]);
+    Http::fake(fn (ClientRequest $request) => Http::response('', str_ends_with($request->url(), '/hidden') ? 404 : 200));
+
+    $visited = [];
+    $totals = [];
+    new StaticSiteGenerator($fixture['site'])->process(
+        prepare: function (int $total, SiteDomain $domain) use (&$totals): void {
+            $totals[$domain->domain] = $total;
+        },
+        checkpoint: function (string $url) use (&$visited): void {
+            $visited[] = $url;
+        },
+    );
+
+    expect($visited)->toContain('https://8.8.8.8/about')
+        ->and($visited)->toContain('https://8.8.8.8/contact')
+        ->and($visited)->not->toContain('https://8.8.8.8/hidden')
+        ->and($visited)->not->toContain('https://8.8.4.4/hidden')
+        ->and($totals['8.8.8.8'])->toBe(2);
+})->with([
+    'its date has not come' => [1, null, true],
+    'its time is up' => [-2, -1, true],
+    'its address is switched off' => [-1, null, false],
+]);
+
 it('notes only what each page shows when one process renders them all', function (): void {
+    // Outcome: each public address is recorded against the page it shows and nothing else
     $fixture = staticFallbackSite();
     app()->instance(StaticSiteExtensionRegistry::class, new StaticSiteExtensionRegistry);
     config(['capell-html-cache.static_generation.internal_requests' => true]);
@@ -123,7 +162,7 @@ it('notes only what each page shows when one process renders them all', function
     $kernel->shouldReceive('terminate')->times(4);
     app()->instance(Kernel::class, $kernel);
 
-    (new StaticSiteGenerator($fixture['site']))->process();
+    new StaticSiteGenerator($fixture['site'])->process();
 
     // The generator reads the list of addresses between pages; those belong to no page.
     expect(CachedModelUrl::query()->distinct()->count('url'))->toBe(4)
@@ -134,6 +173,7 @@ it('purges the cached French fallback URL when the English translation is edited
     Storage::fake('page_cache');
     config()->set('queue.default', 'sync');
     config()->set('capell-html-cache.invalidation.mode', 'instant');
+
     $fixture = staticFallbackSite();
     $about = PageUrl::query()->where('url', '/about')->sole()->pageable;
     throw_unless($about instanceof Page, RuntimeException::class, 'Expected the /about page.');

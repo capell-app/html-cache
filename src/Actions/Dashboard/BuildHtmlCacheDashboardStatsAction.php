@@ -12,6 +12,7 @@ use Capell\Core\Support\TableName;
 use Capell\HtmlCache\Data\Dashboard\HtmlCacheDashboardStatsData;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Models\StaleCachedUrl;
+use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Lorisleiva\Actions\Concerns\AsFake;
@@ -88,7 +89,8 @@ final class BuildHtmlCacheDashboardStatsAction
             ->where('status', true)
             ->whereNull('target_url')
             // An uninstalled extension leaves its addresses behind. No visitor can open them, so nothing is stored for them.
-            ->whereIn('pageable_type', ResolvePublicPageableMorphTypesAction::run());
+            // Nor can they open a draft or a page whose date has not come.
+            ->whereHasMorph('pageable', ResolvePublicPageableMorphTypesAction::run(), fn (BuilderContract $page): BuilderContract => $page->publishedDate());
 
         return SiteScope::applyForCurrentActor($query, denyWhenMissingActor: true);
     }

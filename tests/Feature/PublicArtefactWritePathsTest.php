@@ -6,14 +6,22 @@ use Capell\Core\Support\PublicRead\PublicArtefactPermit;
 use Capell\Frontend\Contracts\StaticErrorPageStore;
 use Capell\Frontend\Contracts\StaticMaintenancePageStore;
 use Capell\Frontend\Support\Static\StaticPageArtifactStore;
+use Capell\HtmlCache\Actions\RenderCoalescedHtmlCacheMissAction;
+use Capell\HtmlCache\Health\HtmlCacheHealthCheck;
+use Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgePendingQueue;
+use Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgeRateGovernor;
+use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
+use Capell\HtmlCache\Support\Cache\PublicFilesNote;
 use Capell\HtmlCache\Support\Error\HtmlCacheStaticErrorPageStore;
 use Capell\HtmlCache\Support\Maintenance\HtmlCacheStaticMaintenancePageStore;
 use PhpParser\Node;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\FunctionLike;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -34,18 +42,20 @@ use PhpParser\ParserFactory;
  */
 const PUBLIC_ARTEFACT_NON_HTML_WRITES = [
     // Static export receipts and private ownership records, written under the store lock.
-    'Capell\Frontend\Support\Static\StaticPageArtifactStore::writeManifest' => 'the public manifest is a JSON receipt, not HTML',
-    'Capell\Frontend\Support\Static\StaticPageArtifactStore::writeOwnership' => 'private ownership JSON outside the export root',
-    'Capell\Frontend\Support\Static\StaticPageArtifactStore::writeAtomically' => 'the atomic-write primitive behind putHtml and the receipts',
+    StaticPageArtifactStore::class . '::writeManifest' => 'the public manifest is a JSON receipt, not HTML',
+    StaticPageArtifactStore::class . '::writeOwnership' => 'private ownership JSON outside the export root',
+    StaticPageArtifactStore::class . '::writeAtomically' => 'the atomic-write primitive behind putHtml and the receipts',
     // The publication guard's own lock state, outside the page cache.
-    'Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard::writeUrlCounters' => 'withdrawal counters beside the lock file',
-    'Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard::rotate' => 'the generation token in the lock file',
-    'Capell\HtmlCache\Actions\RenderCoalescedHtmlCacheMissAction::acquire' => 'touches the render lock beside the guard lock file to record its last use',
+    HtmlCachePublicationGuard::class . '::writeUrlCounters' => 'withdrawal counters beside the lock file',
+    HtmlCachePublicationGuard::class . '::rotate' => 'the generation token in the lock file',
+    RenderCoalescedHtmlCacheMissAction::class . '::acquire' => 'touches the render lock beside the guard lock file to record its last use',
+    // Takes stored pages away: what is moved keeps its name inside a directory that no address reaches, until it is deleted.
+    HtmlCacheStore::class . '::setAside' => 'only takes pages away: renames them out of reach before they are deleted, and nothing moves them back',
     // Probes and bookkeeping that never hold rendered HTML.
-    'Capell\HtmlCache\Support\Cache\PublicFilesNote::write' => 'a JSON note below storage that names the directories Core deletes after composer remove',
-    'Capell\HtmlCache\Health\HtmlCacheHealthCheck::isPageCacheDiskWritable' => 'a writability probe file, deleted at once',
-    'Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgePendingQueue::*' => 'edge purge bookkeeping in the cache store',
-    'Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgeRateGovernor::*' => 'edge purge rate state in the cache store',
+    PublicFilesNote::class . '::write' => 'a JSON note below storage that names the directories Core deletes after composer remove',
+    HtmlCacheHealthCheck::class . '::isPageCacheDiskWritable' => 'a writability probe file, deleted at once',
+    EdgePurgePendingQueue::class . '::*' => 'edge purge bookkeeping in the cache store',
+    EdgePurgeRateGovernor::class . '::*' => 'edge purge rate state in the cache store',
 ];
 
 /**
@@ -53,12 +63,14 @@ const PUBLIC_ARTEFACT_NON_HTML_WRITES = [
  * all of html-cache, and any other Core or package file that names the page
  * cache disk, the export path or one of the stores.
  *
+ * Outcome: a page that was not cleared for everybody never lands where the web server hands it out without asking Laravel.
+ *
  * @return list<string>
  */
 function publicArtefactWriterSources(): array
 {
     $packages = dirname(__DIR__, 3);
-    $core = dirname((string) (new ReflectionClass(StaticPageArtifactStore::class))->getFileName(), 5);
+    $core = dirname((string) new ReflectionClass(StaticPageArtifactStore::class)->getFileName(), 5);
     $files = [];
 
     foreach ([...glob($packages . '/*/src', GLOB_ONLYDIR) ?: [], ...glob($core . '/*/src', GLOB_ONLYDIR) ?: []] as $root) {
@@ -88,7 +100,7 @@ it('requires a publication permit on every write method of a store served withou
     $unguarded = [];
 
     foreach ($stores as $store) {
-        foreach ((new ReflectionClass($store))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+        foreach (new ReflectionClass($store)->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
             if (preg_match('/^(put|replace|write|store|save|copy|move)/i', $method->getName()) !== 1) {
                 continue;
             }
@@ -135,10 +147,10 @@ it('writes files in the public artefact stores only where a publication permit i
                 $isWrite = match (true) {
                     // Facade writes reach a filesystem only through File or Storage.
                     $node instanceof StaticCall => $node->class instanceof Name && in_array($node->class->getLast(), ['File', 'Storage'], true)
-                        && $node->name instanceof Node\Identifier && in_array($node->name->toString(), $this->writes, true),
+                        && $node->name instanceof Identifier && in_array($node->name->toString(), $this->writes, true),
                     // Every filesystem write names a path, so an argument-less call such as Carbon's copy() is not one.
-                    $node instanceof MethodCall => $node->name instanceof Node\Identifier && in_array($node->name->toString(), $this->writes, true) && $node->args !== []
-                        && ! ($node->var instanceof Node\Expr\PropertyFetch && $node->var->name instanceof Node\Identifier && in_array($node->var->name->toString(), ['attributes', 'query', 'headers', 'cache'], true)),
+                    $node instanceof MethodCall => $node->name instanceof Identifier && in_array($node->name->toString(), $this->writes, true) && $node->args !== []
+                        && ! ($node->var instanceof PropertyFetch && $node->var->name instanceof Identifier && in_array($node->var->name->toString(), ['attributes', 'query', 'headers', 'cache'], true)),
                     $node instanceof FuncCall => $node->name instanceof Name && in_array($node->name->toLowerString(), $this->functions, true),
                     default => false,
                 };
@@ -150,7 +162,7 @@ it('writes files in the public artefact stores only where a publication permit i
                 return null;
             }
         };
-        (new NodeTraverser($collector))->traverse($ast);
+        new NodeTraverser($collector)->traverse($ast);
 
         foreach ($collector->calls as $call) {
             $permitted = false;
@@ -160,7 +172,7 @@ it('writes files in the public artefact stores only where a publication permit i
             for ($node = $call->getAttribute('parent'); $node instanceof Node; $node = $node->getAttribute('parent')) {
                 if ($node instanceof FunctionLike && ! $permitted) {
                     foreach ($node->getParams() as $param) {
-                        if ($param->type instanceof Name && in_array($param->type->getLast(), ['PublicArtefactPermit'], true)) {
+                        if ($param->type instanceof Name && $param->type->getLast() === 'PublicArtefactPermit') {
                             $permitted = true;
                         }
                     }

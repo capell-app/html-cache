@@ -27,6 +27,11 @@ final class BuildHtmlCacheOriginDecisionAction
 
     public function handle(Request $request, Response $response): HtmlCacheOriginDecisionData
     {
+        // The page of a folder says nothing about the copy kept under the path alone.
+        if (resolve(ConfiguredHtmlCacheBypassRules::class)->isUnderForwardedPrefix($request)) {
+            return new HtmlCacheOriginDecisionData;
+        }
+
         // Retirement inspects cache policy without changing the private origin response or its cookies.
         $response = CacheableResponseCookieStripper::strip(clone $response);
 

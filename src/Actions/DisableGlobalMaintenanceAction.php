@@ -14,7 +14,7 @@ use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * "Exit maintenance" global action. This is also the recovery action from
+ * "Put all sites back online" global action. This is also the recovery action from
  * Attention when the manifest and Artisan's actual maintenance state have
  * drifted apart (for example, someone ran `php artisan down`/`up` directly):
  * it always resyncs Artisan to "up" whenever it reports down, and always

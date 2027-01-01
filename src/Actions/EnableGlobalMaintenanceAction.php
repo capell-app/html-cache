@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Actions;
 
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Exceptions\RefusedWithReasonException;
 use Capell\Core\Models\Site;
 use Capell\Frontend\Support\Maintenance\MaintenanceManifestStore;
 use Capell\HtmlCache\Models\HtmlCacheGenerationRun;
@@ -16,10 +17,9 @@ use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Str;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
-use RuntimeException;
 
 /**
- * "Review and enable" global action. Only offered from the Ready state, but
+ * "Take all sites offline" global action. Only offered from the Ready state, but
  * re-reads the manifest and every accessible enabled site's readiness before
  * queuing: a concurrent manifest change (a site's generated output cleared,
  * or global maintenance already switched on by another admin) is caught here
@@ -40,20 +40,20 @@ final class EnableGlobalMaintenanceAction
 
         $manifest = $this->manifestStore->read();
 
-        throw_if(($manifest['global_active'] ?? false) === true, RuntimeException::class, 'Global maintenance is already active.');
+        throw_if(($manifest['global_active'] ?? false) === true, RefusedWithReasonException::class, (string) __('capell-html-cache::admin.refused.already_active'));
 
         $sites = SiteScope::applyForCurrentActor(Site::query()->enabled(), 'id', denyWhenMissingActor: true)
             ->with(['language', 'siteDomains.language', 'theme', 'translations'])
             ->ordered()
             ->get();
 
-        throw_if($sites->isEmpty(), RuntimeException::class, 'No accessible sites are ready to enable maintenance.');
+        throw_if($sites->isEmpty(), RefusedWithReasonException::class, (string) __('capell-html-cache::admin.refused.none_ready'));
 
         $notReady = $sites->contains(
             fn (Site $site): bool => data_get($manifest, 'sites.' . $site->id . '.domains', []) === [],
         );
 
-        throw_if($notReady, RuntimeException::class, 'All accessible sites must be prepared before enabling global maintenance.');
+        throw_if($notReady, RefusedWithReasonException::class, (string) __('capell-html-cache::admin.refused.not_all_prepared'));
 
         $secret = Str::random(32);
 

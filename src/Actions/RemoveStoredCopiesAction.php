@@ -59,7 +59,7 @@ final class RemoveStoredCopiesAction
         throw_if($problems !== [], RuntimeException::class, (string) __('capell-html-cache::cache.off_incomplete', ['problems' => implode(' ', $problems)]));
 
         if (Schema::hasTable((new CachedModelUrl)->getTable())) {
-            CachedModelUrl::query()->delete();
+            CachedModelUrl::forgetRows(CachedModelUrl::query());
         }
 
         HtmlCacheDependencyTracking::markCurrent();

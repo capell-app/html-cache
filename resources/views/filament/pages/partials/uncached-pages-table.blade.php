@@ -22,7 +22,8 @@
                 <tr>
                     <th
                         scope="row"
-                        class="px-3 py-3 font-normal break-all"
+                        class="px-3 py-3 font-normal"
+                        style="min-width: 14rem; overflow-wrap: anywhere"
                     >
                         {{ $page->url }}
                     </th>
@@ -30,14 +31,26 @@
                     <td class="px-3 py-3">
                         <ul class="space-y-1">
                             @foreach ($page->reasons as $reason)
-                                <li><code>{{ $reason }}</code></li>
+                                <li>
+                                    {{ __('capell-html-cache::uncached.' . $reason) }}
+                                    <code
+                                        class="block text-xs text-gray-500 dark:text-gray-400"
+                                        >{{ $reason }}</code
+                                    >
+                                </li>
                             @endforeach
                         </ul>
                         @if ($page->cacheIssues !== [])
-                            <p class="mt-2">{{ __('capell-html-cache::admin.uncached_cache_state') }}</p>
+                            <p @class(['font-medium text-gray-950 dark:text-white', 'mt-2' => $page->reasons !== []])>{{ __('capell-html-cache::admin.uncached_cache_state') }}</p>
                             <ul class="space-y-1">
                                 @foreach ($page->cacheIssues as $issue)
-                                    <li><code>{{ $issue }}</code></li>
+                                    <li>
+                                        {{ __('capell-html-cache::uncached.' . $issue) }}
+                                        <code
+                                            class="block text-xs text-gray-500 dark:text-gray-400"
+                                            >{{ $issue }}</code
+                                        >
+                                    </li>
                                 @endforeach
                             </ul>
                         @endif
@@ -55,7 +68,7 @@
                         @if ($page->lastCachedAt !== null)
                             <time
                                 datetime="{{ $page->lastCachedAt }}"
-                                >{{ $page->lastCachedAt }}</time
+                                >{{ \Illuminate\Support\Facades\Date::parse($page->lastCachedAt)->isoFormat('lll') }}</time
                             >
                         @endif
                     </td>
@@ -68,7 +81,7 @@
                                 <small class="block">
                                     <time
                                         datetime="{{ $page->metricsObservedSince }}"
-                                        >{{ __('capell-html-cache::admin.uncached_observed_since', ['time' => $page->metricsObservedSince]) }}</time
+                                        >{{ __('capell-html-cache::admin.uncached_observed_since', ['time' => \Illuminate\Support\Facades\Date::parse($page->metricsObservedSince)->isoFormat('lll')]) }}</time
                                     >
                                 </small>
                             @endif

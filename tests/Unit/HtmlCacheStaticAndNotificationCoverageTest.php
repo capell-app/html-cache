@@ -599,6 +599,8 @@ it('flushes retrieved models through sync and async registration modes', functio
     $siteDomain = htmlCacheResidualCoverageSiteDomain('retrieved-modes.test');
     $page = htmlCacheResidualCoveragePage($siteDomain);
     $page->setRelation('site', $siteDomain->site);
+    // Recorded without a request, so by time: for five seconds after a save, a page that shows the record is not kept.
+    $this->travel(10)->seconds();
     $page->setRelation('related', collect([$siteDomain]));
 
     config(['capell-html-cache.model_event_registration_mode' => 'sync']);
@@ -632,6 +634,8 @@ it('records synthetic render model urls synchronously without queueing registrat
     $siteDomain = htmlCacheResidualCoverageSiteDomain('synthetic-render.test');
     $page = htmlCacheResidualCoveragePage($siteDomain);
     $page->setRelation('site', $siteDomain->site);
+    // Recorded without a request, so by time: for five seconds after a save, a page that shows the record is not kept.
+    $this->travel(10)->seconds();
 
     $request = Request::create('https://synthetic-render.test/page', Symfony\Component\HttpFoundation\Request::METHOD_GET);
     $request->attributes->set(HtmlCacheMiddleware::SYNTHETIC_RENDER_ATTRIBUTE, true);

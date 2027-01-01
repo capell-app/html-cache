@@ -13,6 +13,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use LogicException;
+use stdClass;
 
 final readonly class HtmlCacheRequestObservationStore
 {
@@ -68,10 +69,36 @@ final readonly class HtmlCacheRequestObservationStore
         }
 
         $row = $this->query($urlHash, $siteId, $languageId)->first();
-        if ($row === null) {
-            return null;
+
+        return $row === null ? null : $this->metrics($row);
+    }
+
+    /**
+     * What is known about many addresses, by their hash. The sites and languages are asked for because the rows are
+     * found through them.
+     *
+     * @param  list<string>  $urlHashes
+     * @param  list<int>  $siteIds
+     * @param  list<int>  $languageIds
+     * @return array<string, HtmlCacheRequestMetricsData>
+     */
+    public function readMany(array $urlHashes, array $siteIds, array $languageIds): array
+    {
+        if ($urlHashes === [] || ! Schema::hasTable(TableName::resolve(self::TABLE))) {
+            return [];
         }
 
+        $metrics = [];
+
+        foreach (DB::table(TableName::resolve(self::TABLE))->whereIn('site_id', $siteIds)->whereIn('language_id', $languageIds)->whereIn('url_hash', $urlHashes)->get() as $row) {
+            $metrics[(string) $row->url_hash] = $this->metrics($row);
+        }
+
+        return $metrics;
+    }
+
+    private function metrics(stdClass $row): HtmlCacheRequestMetricsData
+    {
         $hits = (int) $row->weighted_hits;
         $misses = (int) $row->weighted_misses;
 

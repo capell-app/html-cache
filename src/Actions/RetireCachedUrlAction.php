@@ -98,7 +98,7 @@ final class RetireCachedUrlAction
         // Retirement observes a policy the origin already reports; the data change
         // behind it carried its own invalidation. Advancing the generation for a
         // URL that held nothing would only reject unrelated concurrent publishes.
-        $includeVariants = $request === null || ! $request->headers->has(StatelessPaginationRequest::FRAGMENT_HEADER);
+        $includeVariants = ! $request instanceof Request || ! $request->headers->has(StatelessPaginationRequest::FRAGMENT_HEADER);
         DeleteCachedUrlArtefactsAction::run(
             $request ?? Request::create($url),
             $domain,
@@ -110,8 +110,9 @@ final class RetireCachedUrlAction
         );
         // Static generator consumers can run before optional tracking migrations are installed.
         if (Schema::hasTable((new CachedModelUrl)->getTable())) {
-            $query->delete();
+            CachedModelUrl::forgetRows($query);
         }
+
         if (! $suppressInlineEdgePurge) {
             // The URL tag reaches the query variants whose origin copies were just deleted.
             PurgeEdgeCacheAction::dispatchAfterCommit(new EdgeCachePurgeData(

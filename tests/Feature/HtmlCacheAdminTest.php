@@ -98,7 +98,7 @@ it('renders the cached pages resource for an authorised operator without a sideb
     get(CachedModelUrlResource::getUrl('index', panel: 'admin'))
         ->assertOk()
         ->assertSee('Cached pages')
-        ->assertSee('Static HTML copies of your pages, served without rebuilding them.');
+        ->assertSee(__('capell-html-cache::admin.cached_pages_description'));
 
     $labels = collect(Filament::getNavigation())
         ->flatMap(fn (NavigationGroup $group): array => collect($group->getItems())->all())
@@ -435,8 +435,9 @@ it('does not let an older cached model url registration delete newer dependency 
         ->create();
     $translation = $page->translations()->where('language_id', $siteDomain->language_id)->first();
     $url = 'https://example.test/about';
-    $olderSeenAt = CarbonImmutable::parse('2026-05-09 10:00:00');
-    $newerSeenAt = CarbonImmutable::parse('2026-05-09 10:01:00');
+    // Both visits come after the records were saved.
+    $olderSeenAt = CarbonImmutable::now()->addMinute();
+    $newerSeenAt = $olderSeenAt->addMinute();
 
     expect($translation)->toBeInstanceOf(Translation::class);
 

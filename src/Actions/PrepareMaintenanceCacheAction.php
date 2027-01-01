@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Capell\HtmlCache\Actions;
 
 use Capell\Admin\Support\SiteScope;
+use Capell\Core\Exceptions\RefusedWithReasonException;
 use Capell\Core\Models\Site;
 use Capell\HtmlCache\Models\HtmlCacheGenerationRun;
 use Capell\HtmlCache\Support\Maintenance\MaintenanceCachePermissions;
@@ -12,7 +13,6 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
-use RuntimeException;
 
 /**
  * "Prepare" global action: generates maintenance pages for every accessible
@@ -34,7 +34,7 @@ final class PrepareMaintenanceCacheAction
             ->ordered()
             ->get();
 
-        throw_if($sites->isEmpty(), RuntimeException::class, 'No accessible sites to prepare.');
+        throw_if($sites->isEmpty(), RefusedWithReasonException::class, (string) __('capell-html-cache::admin.refused.none_to_prepare'));
 
         return QueueMaintenancePageGenerationAction::run($sites);
     }

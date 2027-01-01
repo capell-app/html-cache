@@ -19,6 +19,7 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
 use Capell\HtmlCache\Support\Cache\PublicReadDiskCopyPolicy;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -30,7 +31,7 @@ use Lorisleiva\Actions\Concerns\AsJob;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * @method static HtmlCacheWithdrawalData run(string $morphClass, int $modelKey)
+ * @method static HtmlCacheWithdrawalData run(string $morphClass, int $modelKey, ?CarbonImmutable $deadline = null)
  */
 final class WithdrawCachedUrlsForModelAction
 {
@@ -48,7 +49,7 @@ final class WithdrawCachedUrlsForModelAction
      * cache is cleared instead, because under-withdrawing would keep serving
      * content that is no longer public.
      */
-    public function handle(string $morphClass, int $modelKey): HtmlCacheWithdrawalData
+    public function handle(string $morphClass, int $modelKey, ?CarbonImmutable $deadline = null): HtmlCacheWithdrawalData
     {
         $isPage = $this->servesOwnAddress($morphClass);
         $fullClearReason = $this->untrackedReason($morphClass);
@@ -111,7 +112,7 @@ final class WithdrawCachedUrlsForModelAction
             }
         }
 
-        return HtmlCacheWithdrawalData::targeted(WithdrawCachedUrlsAction::run($urls));
+        return HtmlCacheWithdrawalData::targeted(WithdrawCachedUrlsAction::run($urls, $deadline));
     }
 
     /**

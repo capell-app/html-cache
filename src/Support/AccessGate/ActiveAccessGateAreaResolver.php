@@ -7,12 +7,14 @@ namespace Capell\HtmlCache\Support\AccessGate;
 use Capell\Core\Facades\CapellCore;
 use Capell\Core\Support\Database\RuntimeSchemaState;
 use Capell\Core\Support\TableName;
+use Capell\HtmlCache\Support\Cache\UnwritableFolder;
 use Closure;
 use Illuminate\Database\Schema\Builder as SchemaBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 final class ActiveAccessGateAreaResolver
 {
@@ -23,13 +25,18 @@ final class ActiveAccessGateAreaResolver
             return false;
         }
 
-        if ($request->cookies->has($cookieName)) {
-            return true;
+        // Each area has a cookie of its own, whose name ends with this one. Browsers want these two prefixes in front.
+        $ending = preg_replace('/^(?:__Host-|__Secure-)(?=.)/', '', $cookieName) ?? $cookieName;
+
+        foreach ($request->cookies->keys() as $name) {
+            if (str_ends_with((string) $name, $ending)) {
+                return true;
+            }
         }
 
         $cookieHeader = $request->headers->get('Cookie');
 
-        return is_string($cookieHeader) && str_contains($cookieHeader, $cookieName . '=');
+        return is_string($cookieHeader) && str_contains($cookieHeader, $ending . '=');
     }
 
     public function hasActiveArea(): bool
@@ -42,11 +49,18 @@ final class ActiveAccessGateAreaResolver
             return $this->queryHasActiveArea($connectionName, $defaultAreaKey);
         }
 
-        return (bool) Cache::memo()->remember(
-            $this->cacheKey($connectionName, $defaultAreaKey),
-            $cacheSeconds,
-            fn (): bool => $this->queryHasActiveArea($connectionName, $defaultAreaKey),
-        );
+        try {
+            return (bool) Cache::memo()->remember(
+                $this->cacheKey($connectionName, $defaultAreaKey),
+                $cacheSeconds,
+                fn (): bool => $this->queryHasActiveArea($connectionName, $defaultAreaKey),
+            );
+        } catch (Throwable $throwable) {
+            UnwritableFolder::noteOrThrow($throwable);
+
+            // The answer decides who may see the page, so it is asked for and never assumed.
+            return $this->queryHasActiveArea($connectionName, $defaultAreaKey);
+        }
     }
 
     public function refreshActiveArea(): bool

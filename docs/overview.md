@@ -14,7 +14,7 @@ HTML Cache serves eligible public pages from generated HTML and tracks which Cap
 
 ## Setup requirements
 
-Run the package migrations and make sure the `page_cache` filesystem is writable. Keep a queue worker running: model invalidation, dependency registration, and hit-telemetry flushes are dispatched jobs in both invalidation modes.
+Run the package migrations and make sure the `page_cache` filesystem is writable. What somebody saves, publishes, unpublishes or deletes is what the next visitor gets, with or without a queue worker. Keep a worker running all the same: it makes pages again ahead of the visitor, refreshes old copies in the background, retries a failed CDN purge and counts the hits.
 
 HTML Cache has no settings screen; its runtime, bypass, cache-age, invalidation, and optional CDN purge behaviour comes from `capell-html-cache` configuration and environment values. Run `capell:html-cache:diagnose <url>` after setup or whenever a URL will not cache; the report gives the actual eligibility reasons and stale state.
 
@@ -25,7 +25,7 @@ For Cloudflare, follow the production rule, purge-token, and `CF-Cache-Status` c
 - Dashboard widgets show overall state, cached/uncached URL coverage, hit totals, and the stale-refresh queue when those widgets are enabled for the dashboard.
 - **Site Health** includes a site-scoped cache map. Select a model or resource to see every cached URL that depends on it.
 - The Pages table can show whether a page is cached.
-- **System > Site health > Maintenance cache** generates and activates static maintenance pages separately from the normal page cache.
+- **Settings > Site health > Maintenance cache** generates and activates static maintenance pages separately from the normal page cache.
 
 Viewing cached URL details requires `capell-html-cache.view`; clearing a URL, from the cache map, the Pages list column or the prompt shown after saving, requires `capell-html-cache.clear` on that URL's site. Clearing every stored page from the admin needs global access. Where the built-in `editor` and `admin` roles already exist, a package migration gives them the view and clear permissions once, and later changes to those roles are kept. Anywhere else, grant the permissions from **Roles**. Maintenance controls require `capell-html-cache.maintenance.manage` or global access. Records and site maintenance actions are limited to the operator's assigned sites; only a global operator can toggle global maintenance mode.
 
@@ -39,10 +39,10 @@ Access Gate protected requests and requests carrying its browser token bypass HT
 
 ## Invalidation, retries, and recovery
 
-- **Instant** is the default. A content change queues deletion of affected cache files; until the queue job runs, the previous file can still be served.
-- **Scheduled** marks affected URLs stale and deliberately keeps serving the previous good HTML while regeneration runs. In this mode the package registers `capell:html-cache:process-stale` every five minutes by default; Laravel's scheduler must be running, as well as the queue worker that marks URLs stale.
+- **Instant** is the default. A content change takes the affected cache files away before the save answers, so no visitor gets the previous file after it.
+- **Scheduled** marks affected URLs stale and deliberately keeps serving the previous good HTML while regeneration runs. In this mode the package registers `capell:html-cache:process-stale` every five minutes by default; Laravel's scheduler must be running.
 - A failed scheduled refresh keeps the previous cache file. By default it retries after five minutes, reclaims processing rows after 15 minutes, and marks a row exhausted after five attempts. A later content change resets that retry budget.
-- Site-domain changes use the clear path rather than scheduled regeneration even in scheduled mode, because the old URL may no longer be valid. That clear still runs through the queue.
+- Site-domain changes use the clear path rather than scheduled regeneration even in scheduled mode, because the old URL may no longer be valid. That clear does not wait for a queue worker either.
 
 Use the stale-queue widget to find failed or exhausted rows, then fix the public URL, rendering error, or cache-eligibility reason. Re-save the affected content to enqueue a fresh invalidation, run `capell:html-cache:process-stale` for an immediate scheduled-mode pass, or use **Clear URL** when the old file should be removed instead of preserved.
 

@@ -24,6 +24,9 @@ final class RegisterCachedModelUrlsJob implements ShouldQueue
 
     public int $tries = 5;
 
+    /** Not promoted, so that a job queued by an earlier version, which has none, still runs. */
+    private ?int $withdrawalsBefore = null;
+
     /**
      * @param  array<string, array<int, int|string>>  $models
      */
@@ -31,7 +34,10 @@ final class RegisterCachedModelUrlsJob implements ShouldQueue
         private readonly string $url,
         private readonly array $models,
         private readonly ?CarbonInterface $seenAt = null,
-    ) {}
+        ?int $withdrawalsBefore = null,
+    ) {
+        $this->withdrawalsBefore = $withdrawalsBefore;
+    }
 
     /**
      * The page is already cached without its dependency index, so a later
@@ -49,7 +55,7 @@ final class RegisterCachedModelUrlsJob implements ShouldQueue
 
     public function handle(): void
     {
-        RecordCachedModelUrlsAction::run($this->url, $this->models, $this->seenAt ?? CarbonImmutable::now());
+        RecordCachedModelUrlsAction::run($this->url, $this->models, $this->seenAt ?? CarbonImmutable::now(), $this->withdrawalsBefore);
     }
 
     public function failed(?Throwable $exception = null): void

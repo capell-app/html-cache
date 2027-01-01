@@ -42,6 +42,7 @@ use Capell\HtmlCache\Support\Cache\PrivateRoutes\PrivateApplicationRoute;
 use Capell\HtmlCache\Support\Cache\PublicResponseCachePolicy;
 use Capell\HtmlCache\Support\Cache\SignedInVisitor;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
+use Capell\HtmlCache\Support\Cache\UnwritableFolder;
 use Capell\HtmlCache\Support\Cache\UserSetDuringRequest;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
 use Capell\HtmlCache\Support\StoredPagesSwitch;
@@ -79,6 +80,9 @@ final class HtmlCacheMiddleware
     public const string FRAGMENT_CACHE_DATA_ATTRIBUTE = 'capell.html_cache.fragment_cache_data';
 
     public const string FRAGMENT_RENDER_FAILED_ATTRIBUTE = 'capell.html_cache.fragment_render_failed';
+
+    /** The visitor's own numbers, taken out of the address by capell-html-cache.bypass.ignored_query_parameters. */
+    public const string REMOVED_QUERY_VALUES_ATTRIBUTE = 'capell.html_cache.removed_query_values';
 
     public const string PRIVATE_RESPONSE_ATTRIBUTE = 'capell.html_cache.private_response';
 
@@ -289,7 +293,15 @@ final class HtmlCacheMiddleware
             $coalescingRequired = true;
 
             try {
-                $lock->block($this->positiveConfigInteger('capell-html-cache.request_coalescing.wait_seconds', 3));
+                try {
+                    $lock->block($this->positiveConfigInteger('capell-html-cache.request_coalescing.wait_seconds', 3));
+                } catch (LockTimeoutException $exception) {
+                    throw $exception;
+                } catch (Throwable $throwable) {
+                    UnwritableFolder::noteOrThrow($throwable);
+
+                    return $this->handleCacheMiss($pageCache, $request, $next);
+                }
 
                 try {
                     // The owner may have marked this URL uncacheable while we waited.
@@ -302,7 +314,12 @@ final class HtmlCacheMiddleware
                         );
                     }
                 } finally {
-                    $lock->release();
+                    try {
+                        $lock->release();
+                    } catch (Throwable $throwable) {
+                        // The lock ends by itself, and the page is ready.
+                        UnwritableFolder::noteOrThrow($throwable);
+                    }
                 }
             } catch (LockTimeoutException) {
                 // Recheck both published bytes and the owner's negative marker.
@@ -343,7 +360,7 @@ final class HtmlCacheMiddleware
         try {
             return Cache::get($this->uncacheableMarkerKey($request)) !== true;
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return false;
         }
@@ -375,7 +392,7 @@ final class HtmlCacheMiddleware
                         $this->positiveConfigInteger('capell-html-cache.request_coalescing.uncacheable_seconds', 5),
                     );
                 } catch (Throwable $throwable) {
-                    report($throwable);
+                    UnwritableFolder::report($throwable);
                 }
             }
         }
@@ -401,6 +418,13 @@ final class HtmlCacheMiddleware
         if ($this->containsUnsafeSharedHtml($request, $response)) {
             // Inspect the origin policy before privateNoStore adds middleware directives.
             $this->retireOriginResponse($request, $response);
+            $response->headers->set('X-Frontend-Cache', 'BYPASS');
+
+            return $this->privateNoStore($response, $request);
+        }
+
+        if ($this->repeatsRemovedQueryValue($request, $response)) {
+            // A template that reads the address by itself printed this visitor's number. Theirs alone, so not stored.
             $response->headers->set('X-Frontend-Cache', 'BYPASS');
 
             return $this->privateNoStore($response, $request);
@@ -510,6 +534,18 @@ final class HtmlCacheMiddleware
         }
     }
 
+    private function repeatsRemovedQueryValue(Request $request, Response $response): bool
+    {
+        $values = $request->attributes->get(self::REMOVED_QUERY_VALUES_ATTRIBUTE);
+        $content = is_array($values) && $values !== [] ? $this->sharedContent($request, $response) . $response->getContent() : '';
+
+        // A real number has only signs that look the same in HTML, in an address and in a script. Anybody can put other
+        // signs in an address, and those cannot be looked for in every way of writing them.
+        return $content !== '' && array_any((array) $values, static fn (mixed $value): bool => ! is_string($value)
+            || preg_match('/^[A-Za-z0-9._~-]*$/D', $value) !== 1
+            || ($value !== '' && stripos($content, $value) !== false));
+    }
+
     private function rejectSharedHtml(Request $request, HtmlCacheEligibilityReason $reason): bool
     {
         $request->attributes->set(self::ORIGIN_DECISION_ATTRIBUTE, new HtmlCacheOriginDecisionData(rejectionReason: $reason));
@@ -530,7 +566,12 @@ final class HtmlCacheMiddleware
         }
 
         $request->attributes->set(self::ORIGIN_DECISION_ATTRIBUTE, BuildHtmlCacheOriginDecisionAction::run($request, $response));
-        RetireCachedUrlAction::run($request, $response);
+
+        try {
+            RetireCachedUrlAction::run($request, $response);
+        } catch (Throwable $throwable) {
+            UnwritableFolder::noteOrThrow($throwable);
+        }
     }
 
     private function privateNoStore(Response $response, Request $request): Response
@@ -773,10 +814,14 @@ final class HtmlCacheMiddleware
             return true;
         }
 
+        if (UnwritableFolder::isNoted()) {
+            return false;
+        }
+
         try {
             return $pageCache->cache($request, $response);
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return false;
         }

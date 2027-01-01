@@ -62,9 +62,11 @@ final class StaticSiteGenerator
      * Renders the next batch of this domain's page URLs after $afterPageUrlId, in id order.
      * A page that fails to render is logged and skipped, so one broken page never stops the warm.
      *
+     * @param  (Closure(): bool)|null  $endEarly  asked after each page; the rest of the batch is left when it says yes
+     * @param  (Closure(PageUrl): void)|null  $beforePage
      * @return int|null the last page URL id visited, or null when the domain has no more URLs
      */
-    public function warmPageUrlBatch(SiteDomain $siteDomain, int $afterPageUrlId, int $limit): ?int
+    public function warmPageUrlBatch(SiteDomain $siteDomain, int $afterPageUrlId, int $limit, ?Closure $endEarly = null, ?Closure $beforePage = null): ?int
     {
         $pageUrls = $this->generatablePageUrlsQuery($siteDomain)
             ->where('id', '>', $afterPageUrlId)
@@ -74,6 +76,7 @@ final class StaticSiteGenerator
 
         foreach ($pageUrls as $pageUrl) {
             $pageUrl->setRelation('siteDomain', $siteDomain);
+            $beforePage?->__invoke($pageUrl);
 
             try {
                 $this->visitUrl($pageUrl->full_url, $pageUrl->pageable_type === (new Page)->getMorphClass() ? $pageUrl->pageable_id : null);
@@ -82,6 +85,10 @@ final class StaticSiteGenerator
                     'page_url_id' => $pageUrl->id,
                     'exception' => $throwable::class,
                 ]);
+            }
+
+            if ($endEarly instanceof Closure && $endEarly()) {
+                return $pageUrl->id;
             }
         }
 
@@ -146,8 +153,8 @@ final class StaticSiteGenerator
                 fn (BuilderContract $query): BuilderContract => $query->whereHas(
                     'blueprint',
                     fn (BuilderContract $query): BuilderContract => $query->enabled()->accessible(),
-                ),
-            )->where(fn (Builder $query): Builder => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect)),
+                )->publishedDate(),
+            )->where('status', true)->where(fn (Builder $query): Builder => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect)),
         ]);
 
         return (int) $siteDomain->page_urls_count + count($this->fallbackPageUrls($siteDomain));
@@ -202,10 +209,14 @@ final class StaticSiteGenerator
                     ->whereHas(
                         'blueprint',
                         fn (BuilderContract $query): BuilderContract => $query->enabled()->accessible(),
-                    ),
+                    )
+                    // A draft, a page whose date has not come and one whose time is up answer 404. Visiting one
+                    // stopped the whole export and listed the owner's own drafts as broken links.
+                    ->publishedDate(),
             )
             ->where('site_id', $siteDomain->site_id)
             ->where('language_id', $siteDomain->language_id)
+            ->enabled()
             // A redirect URL answers 3xx and owns no HTML, so it cannot be generated. Visiting it
             // stopped internal generation for any site with an automatic rename redirect.
             ->where(fn (BuilderContract $query): BuilderContract => $query->whereNull('type')->orWhere('type', '!=', UrlTypeEnum::Redirect));
@@ -272,7 +283,7 @@ final class StaticSiteGenerator
                     fn (BuilderContract $query): BuilderContract => $query->whereHas(
                         'blueprint',
                         fn (BuilderContract $query): BuilderContract => $query->enabled()->accessible(),
-                    ),
+                    )->publishedDate(),
                 )
                 ->where('site_id', $siteDomain->site_id)
                 ->where('language_id', $languageId)

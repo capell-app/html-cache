@@ -30,13 +30,22 @@ final class GenerateStaticSiteAction implements ShouldBeUnique
     public function handle(Site $site, string $cacheKey = HtmlCacheKey::GeneratingStaticSite->value): void
     {
         try {
-            (new StaticSiteGenerator($site))->process();
+            new StaticSiteGenerator($site)->process();
             $this->completeRun($cacheKey, $site, failed: false);
         } catch (Throwable $throwable) {
             $this->completeRun($cacheKey, $site, failed: true, error: $throwable->getMessage());
 
             throw $throwable;
         }
+    }
+
+    /**
+     * A worker that was stopped mid-way never reaches the end of handle(). Without this the run would stay
+     * "running" and refuse every later one.
+     */
+    public function jobFailed(Throwable $exception, Site $site, string $cacheKey = HtmlCacheKey::GeneratingStaticSite->value): void
+    {
+        $this->completeRun($cacheKey, $site, failed: true, error: $exception->getMessage());
     }
 
     public function getJobUniqueId(Site $site, string $cacheKey = HtmlCacheKey::GeneratingStaticSite->value): string
@@ -61,6 +70,12 @@ final class GenerateStaticSiteAction implements ShouldBeUnique
 
             if ($failed) {
                 $errors = is_array($run->errors) ? $run->errors : [];
+
+                // handle() counts what it catches, and the queue then reports the same failure.
+                if (array_key_exists($this->siteKey($site), $errors)) {
+                    return;
+                }
+
                 $errors[$this->siteKey($site)] = $error;
                 $run->failed_sites++;
                 $run->errors = $errors;

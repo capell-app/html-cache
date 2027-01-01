@@ -4,6 +4,34 @@ All notable changes to `capell-app/html-cache` will be documented in this file.
 
 ## Unreleased
 
+- The first picture, the first words and a new item of a widget reach visitors at once. The stored page stayed as it was until its time was up, because it knew nothing of what was new.
+- A visit that carries values inside the request, and not in its address, gets its page made for it. That page is not stored, so the next visitor sees the page as it is.
+- Behind a proxy that serves the site under a folder (`X-Forwarded-Prefix`), every address shows its own page. Pages under such a folder are made for each visit and not stored. Behind a proxy that names no folder, pages stay stored as before.
+- A stored page stays when, within five seconds of a change to something it shows, a signed-in visitor opens it or somebody opens its address with a made-up ending such as `?anything=1`. Before, that visit took the stored page away, and the next visitor had it made again.
+- When a folder of the cache cannot be written, for example because the disk is full or the folder belongs to someone else, visitors get the page and it is not stored. One line in the log for each visit says which folder. Before, every page answered with an error.
+- Knows the cookie that Access Gate now gives for each area, so visitors who were let in by link get their pages made for them.
+- Clearing stored pages is tried again when the database stops it to let another change through. Before, the clear failed and old pages could stay.
+- A visit from an advert gets the stored page. The numbers that Google, Facebook, Microsoft, TikTok, X, LinkedIn and Mailchimp put on each click are left out of the request, so a crowd from one advert no longer has the page made for every single click. `utm_` names stay as they are. An application that published the config file keeps its own list; `bypass.ignored_query_parameters` is where to change it.
+- **Cache site** and **Regenerate** work again after a run that a worker had to stop half way. The stopped run is ended and named, and the next one starts.
+- **Cache site** says so when a run is still going, and starts no second one.
+- A draft, a planned page or a page whose time is up no longer stops the static export, and is not reported as a public page without a copy.
+- **Uncached public pages** shows 50 addresses at a time, opens quickly on a large site, and says in plain words why there is no copy, in English and German.
+- **Cached pages** finds a page by a part of its address.
+- The maintenance buttons say what they do: **Take all sites offline**, **Put all sites back online**, and the same for one site. Each asks first and says what visitors will see.
+- A deleted article or event leaves the site at once, also where pages are renewed in batches.
+- **Site health** stops warning about a page that would not refresh once its old copy is gone.
+- Lists, clean-ups and links between tables find their rows through an index. Run the new migration.
+- The figures for stored pages above the list of pages are one tile, **Awaiting cache**, and it is there only while published pages wait for their stored copy. **Cached pages** stays under **Site health**. Needs Admin 1.0.101.
+- When stored pages cannot be cleared, or maintenance cannot be prepared or switched on, the message says why and what to do next, in English and German.
+- A queue worker with 128 MB stores the pages of a large site. Each page it made left its text behind in memory, and the closing work of every earlier page was done again after each new one.
+- What you save or publish is what the next visitor sees, also where no queue worker runs. Before, stored pages were taken away by a queued job, so on a new Laravel application visitors went on getting the old page: after Publish in guided setup, after every later change to a page, a menu, a layout or the theme, and after a page was unpublished or deleted. Only making pages again is left to a worker, and a CDN is told without one as well. Nothing has to be set.
+- An address that is switched off, moved or deleted is gone at every domain of the site, and at http as well as https. Before, only the copy at the first domain was cleared, and visitors went on reading the others.
+- One address on a domain that is switched off, or that the application does not trust, no longer stops the other pages of the same record from being cleared.
+- Making the stored pages again after an upgrade works in a queue worker with PHP's usual limit of 128 MB, however many pages the site has. Before, each page left about 0.4 MB behind in the worker, which ran out of memory within the first 25 pages; the rest stayed away until somebody visited them. A worker that comes close to its limit now ends its batch early and stops, and a new worker does the rest.
+- After a deploy, a queue worker that still runs the code from before it no longer makes the stored pages again. It stops first, and the worker that takes its place does it.
+- One page that needs more memory or time than the queue worker has no longer keeps the pages after it from being stored. It is tried once more alone and then left out, and **Site health** names it.
+- Making the stored pages again ends for a site or domain that is switched off meanwhile.
+- **Site health** says when the stored pages were not all made again, that visitors still see every page, and what to do.
 - Removing an extension that takes this package along, such as Blog, ends quietly. It ended with an error in the terminal, although the removal had worked.
 - An upgrade finishes on a site whose list of articles has more than one page. Before, it ended as failed because the second page is never stored.
 - HTML Cache keeps working after an extension with its own pages is uninstalled. The addresses that Blog or Events leaves behind made the static site generator, the list of uncached pages and the cache map fail for every site. They no longer count as uncached on the dashboard, and `capell:html-cache:diagnose` answers for one of them.

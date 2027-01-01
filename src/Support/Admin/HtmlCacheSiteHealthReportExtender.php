@@ -8,6 +8,7 @@ use Capell\Admin\Contracts\Diagnostics\SiteAwareSiteHealthReportExtender;
 use Capell\Admin\Data\Diagnostics\DiagnosticSectionData;
 use Capell\HtmlCache\Actions\BuildCachedModelUrlDiagnosticsAction;
 use Capell\HtmlCache\Actions\BuildHtmlCachePublicOutputSafetyDiagnosticsAction;
+use Capell\HtmlCache\Actions\BuildStoredPagesRebuildDiagnosticsAction;
 
 final class HtmlCacheSiteHealthReportExtender implements SiteAwareSiteHealthReportExtender
 {
@@ -28,6 +29,7 @@ final class HtmlCacheSiteHealthReportExtender implements SiteAwareSiteHealthRepo
             new DiagnosticSectionData(
                 label: (string) __('capell-html-cache::admin.site_health_html_cache'),
                 checks: [
+                    ...BuildStoredPagesRebuildDiagnosticsAction::run($siteId),
                     ...BuildHtmlCachePublicOutputSafetyDiagnosticsAction::run($siteId),
                     ...BuildCachedModelUrlDiagnosticsAction::run($siteId),
                 ],

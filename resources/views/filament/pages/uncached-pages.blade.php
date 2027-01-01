@@ -5,6 +5,13 @@
     </x-filament::section>
 
     <x-filament::section>
+        <p class="px-3 text-sm font-medium text-gray-950 dark:text-white">
+            {{ trans_choice('capell-html-cache::admin.uncached_total', $overview->total, ['count' => \Illuminate\Support\Number::format($overview->total, locale: app()->getLocale())]) }}
+        </p>
         @include('capell-html-cache::filament.pages.partials.uncached-pages-table')
+        <x-filament::pagination
+            :paginator="$paginator"
+            class="mt-4"
+        />
     </x-filament::section>
 </x-filament-panels::page>

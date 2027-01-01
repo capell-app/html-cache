@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Filament\Concerns;
 
+use Capell\Admin\Support\Notifications\FailureReason;
 use Capell\Core\Facades\CapellCore;
 use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
@@ -56,10 +57,9 @@ trait HasPageCacheNotification
 
             CapellCore::flushCache();
         } catch (Throwable $throwable) {
-            report($throwable);
-
             Notification::make('page-cache-refresh-failed')
                 ->title(__('capell-html-cache::admin.clear_failed'))
+                ->body(FailureReason::of($throwable)->toHtml())
                 ->danger()
                 ->send();
 

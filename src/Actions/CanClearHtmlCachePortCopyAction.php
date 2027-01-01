@@ -89,6 +89,10 @@ final class CanClearHtmlCachePortCopyAction
         $origin = $siteDomain->scheme . '://' . $siteDomain->domain;
         $prefix = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $origin);
         foreach (CachedModelUrl::query()->whereRaw("url LIKE ? ESCAPE '!'", [$prefix . '%'])->get(['url', 'site_id']) as $row) {
+            if (! $paths->hasTrustedHost($row->url)) {
+                continue;
+            }
+
             $request = Request::create($row->url);
             if ($request->getHost() !== $siteDomain->domain || $request->getScheme() !== $siteDomain->scheme
                 || $paths->nonStandardPortForRequest($request) !== $port || ! $paths->hasSafeKey($request)) {

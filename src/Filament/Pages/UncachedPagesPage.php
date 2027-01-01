@@ -12,10 +12,14 @@ use Capell\HtmlCache\Actions\BuildUncachedPagesAction;
 use Capell\HtmlCache\Filament\Resources\CachedModelUrls\CachedModelUrlResource;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Livewire\WithPagination;
 use Override;
 
 final class UncachedPagesPage extends Page implements SiteHealthSubpage
 {
+    use WithPagination;
+
     protected static ?string $slug = 'html-cache/uncached-pages';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentMagnifyingGlass;
@@ -59,6 +63,11 @@ final class UncachedPagesPage extends Page implements SiteHealthSubpage
     #[Override]
     protected function getViewData(): array
     {
-        return ['overview' => BuildUncachedPagesAction::run()];
+        $overview = BuildUncachedPagesAction::run((int) $this->getPage());
+
+        return [
+            'overview' => $overview,
+            'paginator' => new LengthAwarePaginator($overview->pages, $overview->total, $overview->perPage, $overview->page),
+        ];
     }
 }

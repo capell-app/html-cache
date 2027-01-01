@@ -17,7 +17,7 @@ use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * @method static void run(string $url, array<string, array<int, int|string>> $models, ?CarbonInterface $seenAt = null)
+ * @method static void run(string $url, array<string, array<int, int|string>> $models, ?CarbonInterface $seenAt = null, ?int $withdrawalsBefore = null)
  *
  * @phpstan-type CachedModelUrlRecord array{
  *     url_hash: string,
@@ -39,7 +39,8 @@ final class RecordCachedModelUrlsAction
 
     /**
      * Tolerance between the web host that rendered and the host that recorded
-     * a withdrawal when both share one cache.
+     * a withdrawal when both share one cache. Only for a render that did not
+     * note which withdrawals it began after.
      */
     private const int WITHDRAWAL_CLOCK_SKEW_SECONDS = 5;
 
@@ -47,8 +48,9 @@ final class RecordCachedModelUrlsAction
 
     /**
      * @param  array<string, array<int, int|string>>  $models
+     * @param  int|null  $withdrawalsBefore  see HtmlCachePublicationGuard::withdrawalsBefore()
      */
-    public function handle(string $url, array $models, ?CarbonInterface $seenAt = null): void
+    public function handle(string $url, array $models, ?CarbonInterface $seenAt = null, ?int $withdrawalsBefore = null): void
     {
         if ($url === '' || $models === []) {
             return;
@@ -92,7 +94,7 @@ final class RecordCachedModelUrlsAction
             // Rows leave the index only when the URL itself is cleared.
         }, attempts: 5);
 
-        $this->withdrawIfRenderedWithdrawnModels($url, $models, $now);
+        $this->withdrawIfRenderedWithdrawnModels($url, $models, $now, $withdrawalsBefore);
     }
 
     /**
@@ -102,7 +104,7 @@ final class RecordCachedModelUrlsAction
      *
      * @param  array<string, array<int, int|string>>  $models
      */
-    private function withdrawIfRenderedWithdrawnModels(string $url, array $models, CarbonImmutable $renderedAt): void
+    private function withdrawIfRenderedWithdrawnModels(string $url, array $models, CarbonImmutable $renderedAt, ?int $withdrawalsBefore): void
     {
         $modelKeys = [];
         foreach ($models as $modelType => $modelIds) {
@@ -111,7 +113,12 @@ final class RecordCachedModelUrlsAction
             }
         }
 
-        if (resolve(HtmlCachePublicationGuard::class)->anyWithdrawnSince($modelKeys, $renderedAt->subSeconds(self::WITHDRAWAL_CLOCK_SKEW_SECONDS))) {
+        $guard = resolve(HtmlCachePublicationGuard::class);
+
+        if ($withdrawalsBefore === null
+            ? $guard->anyWithdrawnSince($modelKeys, $renderedAt->subSeconds(self::WITHDRAWAL_CLOCK_SKEW_SECONDS))
+            : $guard->anyWithdrawnAfter($modelKeys, $withdrawalsBefore)
+        ) {
             WithdrawCachedUrlsAction::run([$url]);
         }
     }
@@ -189,7 +196,7 @@ final class RecordCachedModelUrlsAction
             static function (array $record) use ($existing, $seenAt): bool {
                 $lastSeenAt = $existing->get($record['cacheable_type'] . ':' . $record['cacheable_id'])?->last_seen_at;
 
-                return ! ($lastSeenAt instanceof CarbonInterface && $lastSeenAt->greaterThan($seenAt));
+                return ! $lastSeenAt instanceof CarbonInterface || ! $lastSeenAt->greaterThan($seenAt);
             },
         ));
     }

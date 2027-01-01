@@ -46,9 +46,12 @@ beforeEach(function (): void {
     config()->set('capell-html-cache.request_coalescing.enabled', false);
 });
 
+// Outcome: private text is gone from the disk before the CDN is told to forget it, so the CDN cannot fetch it again.
 it('withdraws warm unindexed HTML synchronously with workers stopped and scheduled work pending', function (string $mode): void {
     config()->set('capell-html-cache.invalidation.mode', $mode);
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/private-import';
     $request = Request::create($url);
     app()->instance('request', $request);
@@ -94,6 +97,8 @@ it('withdraws warm unindexed HTML synchronously with workers stopped and schedul
 
 it('fences a render that started before privacy repair even when no files exist yet', function (): void {
     $domain = SiteDomain::factory()->create();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $guard = resolve(HtmlCachePublicationGuard::class);
     $request = Request::create('https://example.test/private-import');
     $token = $guard->capture($request);
@@ -113,8 +118,11 @@ it('fences a render that started before privacy repair even when no files exist 
     PurgeEdgeCacheAction::assertNotPushed();
 });
 
+// Outcome: a repair that could not delete the private page says so, and the next one deletes it and tells the CDN.
 it('propagates failed origin deletion and clears it on a subsequent repair attempt', function (): void {
     $domain = SiteDomain::factory()->create();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $storage = Storage::disk('page_cache');
     $storage->put('https.example.test/private-import.html', 'Private HTML');
 
@@ -123,7 +131,6 @@ it('propagates failed origin deletion and clears it on a subsequent repair attem
     $disk->shouldReceive('directories')->andReturn(['https.example.test']);
     $disk->shouldReceive('files')->andReturn([]);
     $disk->shouldReceive('deleteDirectory')->with('https.example.test')->once()->andReturnFalse();
-    $disk->shouldReceive('deleteDirectory')->with('https.example.test')->once()->andReturnUsing(fn (string $path): bool => $storage->deleteDirectory($path));
     $manager = Mockery::mock(FilesystemManager::class);
     $manager->shouldReceive('disk')->with('page_cache')->andReturn($disk);
     app()->instance(HtmlCacheStore::class, new HtmlCacheStore($manager));
@@ -135,7 +142,16 @@ it('propagates failed origin deletion and clears it on a subsequent repair attem
         domains: [$domain->domain],
     );
 
-    expect(fn () => event($event))->toThrow(RuntimeException::class, 'Unable to clear every HTML cache artefact');
+    // Nothing in the store can be moved or deleted.
+    expect(posix_geteuid())->not->toBe(0);
+    chmod($storage->path(''), 0555);
+
+    try {
+        expect(fn () => event($event))->toThrow(RuntimeException::class, 'Unable to clear every HTML cache artefact');
+    } finally {
+        chmod($storage->path(''), 0755);
+    }
+
     expect($storage->get('https.example.test/private-import.html'))->toBe('Private HTML');
 
     $purger->shouldNotHaveReceived('purge');
@@ -146,8 +162,11 @@ it('propagates failed origin deletion and clears it on a subsequent repair attem
     PurgeEdgeCacheAction::assertNotPushed();
 });
 
+// Outcome: a CDN that did not hear of the repair is told again at the next attempt.
 it('propagates an edge purge failure and awaits the purge again on retry after origin files are gone', function (bool $throws): void {
     $domain = SiteDomain::factory()->create();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     Storage::disk('page_cache')->put('https.example.test/private-import.html', 'Private HTML');
     $purger = Mockery::mock(CachePurger::class);
     $first = $purger->shouldReceive('purge')->once()->withArgs(fn (EdgeCachePurgeData $purge): bool => $purge->purgeAll);

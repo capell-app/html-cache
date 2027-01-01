@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\Core\Exceptions\RefusedWithReasonException;
 use Capell\Core\Models\Site;
 use Capell\HtmlCache\Jobs\GenerateMaintenancePagesJob;
 use Capell\HtmlCache\Models\HtmlCacheGenerationRun;
@@ -40,8 +41,8 @@ final class QueueMaintenancePageGenerationAction
                     HtmlCacheGenerationRun::STATUS_PENDING,
                     HtmlCacheGenerationRun::STATUS_RUNNING,
                 ])->exists(),
-                RuntimeException::class,
-                'A cache generation run is already active.',
+                RefusedWithReasonException::class,
+                (string) __('capell-html-cache::admin.refused.already_running'),
             );
 
             return HtmlCacheGenerationRun::query()->create([
@@ -60,13 +61,7 @@ final class QueueMaintenancePageGenerationAction
         $runId = $run->getKey();
         throw_unless(is_int($runId) || is_string($runId), RuntimeException::class, 'Cache generation run must have a scalar key.');
 
-        GenerateMaintenancePagesJob::dispatch(
-            runId: (string) $runId,
-            siteIds: array_values($siteIds),
-            enableGlobal: $enableGlobal,
-            secret: $secret,
-            activateSiteId: $activateSiteId,
-        )->afterCommit();
+        dispatch(new GenerateMaintenancePagesJob(runId: (string) $runId, siteIds: array_values($siteIds), enableGlobal: $enableGlobal, secret: $secret, activateSiteId: $activateSiteId))->afterCommit();
 
         return $run;
     }

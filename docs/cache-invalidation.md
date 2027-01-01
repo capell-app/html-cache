@@ -4,7 +4,15 @@ HTML Cache stores cached HTML files, an index of which models were seen while re
 
 ## Invalidation Modes
 
-The default invalidation mode is `instant`: model and routing changes enqueue durable after-commit jobs that delete affected cached files as soon as a queue worker accepts them. Enable scheduled invalidation with:
+The default invalidation mode is `instant`: a model or routing change takes the affected cached files away in the process that saved it, after its transaction is committed and before the answer is sent. It never waits for a queue worker. Work for one save is done once, however many records it touched.
+
+A request clears page by page for one second at most, all its saves together (40 seconds in a command or a queued job), so that nobody waits longer than two seconds for an answer. When that is not enough, or a page cannot be cleared, the whole store is taken away in one step: its directories are renamed to `~outdated-*`, which no address reaches. They are deleted after the answer where the server can send it first, and otherwise by the daily clean-up or the next clear. A clear of one site, such as after a menu or layout change, takes only that site's pages away in that step; a site that shares its host loses its pages too, and a site that answers at any host needs the whole store cleared. Only making pages again is left to a worker, or to the next visit.
+
+An address whose host the application does not trust, such as that of a domain that is switched off, is passed over and logged once a day. Pages still stored for that host are taken away, and every other page of the record is cleared as usual.
+
+A site-wide change from a queued job or a command, such as new critical CSS, still marks pages as stale instead when a worker is known to run and `origin_stale_while_revalidate` is on. A change that a person saves in the browser never does.
+
+Enable scheduled invalidation with:
 
 ```env
 CAPELL_HTML_CACHE_INVALIDATION_MODE=scheduled
@@ -17,7 +25,7 @@ CAPELL_HTML_CACHE_MAX_ATTEMPTS=5
 
 In `scheduled` mode, model changes insert rows into `stale_cached_urls` instead of deleting cached files immediately. The scheduler runs `capell:html-cache:process-stale` on the configured cadence, renders fresh HTML through the Laravel kernel, and atomically replaces the existing cache file only after the refreshed response is safe and cacheable.
 
-Site-domain scheme, host, path, site, and language mutations enqueue a full cache-clear job immediately after commit, even in scheduled mode. Those changes can make the old file path or public URL unsafe to serve while waiting for the next scheduled refresh cycle.
+Site-domain scheme, host, path, site, and language mutations clear the full cache right after commit, even in scheduled mode. Those changes can make the old file path or public URL unsafe to serve while waiting for the next scheduled refresh cycle.
 
 Private SiteSpec repair is a synchronous security boundary. When Core dispatches
 `Capell\Core\Events\SiteSpecPrivacyRepaired` with its `SiteSpecPrivacyRepairData`
@@ -37,10 +45,6 @@ attempt already removed every origin file. Normal full clears retain their
 queued after-commit edge purge; this listener calls
 `ClearAllHtmlCacheAction::run(awaitEdgePurge: true)`. The listener is registered
 only when Core provides the event class.
-
-The Core Composer constraint temporarily targets
-`dev-fix/siteimport-and-errorpage-hardening`, which contains the event and payload.
-Replace it with the first Core release shipping this contract before release.
 
 Route/structure model creates and deletes still trigger broad invalidation because they can change public URL resolution. Non-route model creates and translation updates use the dependency index instead: only cached URLs that previously recorded that model are cleared in `instant` mode or marked stale in `scheduled` mode. This avoids cold-starting the full cache when a leaf record is created.
 
@@ -104,6 +108,10 @@ their historical ambient request root, including cross-scheme inspections. Histo
 domain overrides still identify their owning scheme/host; the URL supplies the
 serving port.
 
+A trusted proxy can serve the site under a folder and name it in `X-Forwarded-Prefix`. Pages under such a folder are made
+for each visit and not stored, because a stored page is filed under its address without that folder. A proxy that sends
+no folder, or only `/`, changes nothing.
+
 Stale and static warmers retain a Host port only for non-standard ports. Both 80
 and 443 retain the historical bare Host header, even across schemes, and therefore
 retain the scheme's effective request port and site-selection behaviour. For
@@ -111,7 +119,7 @@ non-standard ports, refresh publication derives the current request key
 even when an old stale row stores a root from before port isolation, and does not
 overwrite standard-port HTML. Standard ports publish to the stored path unchanged,
 including historical keys and domain aliases. Port-only domain saves retain the
-existing site-surrogate invalidation; they do not add a full-clear job. Domain invalidation does not automatically warm pages:
+existing site-surrogate invalidation; they do not add a full clear. Domain invalidation does not automatically warm pages:
 the next cacheable request rebuilds a cleared entry. Exact purges stay inside the
 resolved origin root. URL hashes and stale keys already retain ports; withdrawal counters deliberately fence every port and query
 variant of a host/path, and the publication generation remains shared by the disk.
@@ -154,7 +162,7 @@ Failed refreshes retry after the configured backoff until `max_attempts` is reac
 
 A page that holds a Livewire component and no Livewire script is never stored: the first visitor would have a working form and everyone after them a dead one. Its reason is `livewire_runtime_missing`. A copy stored in that state by an earlier release counts as not stored, so the next visit makes the page again, and a refresh that cannot give it the script removes the copy.
 
-Every successful URL clear or stale refresh also queues an edge purge. A full local clear and global maintenance transitions queue a complete edge purge. Purge failures retry independently, so a temporary CDN API failure does not roll back the origin cache operation.
+Every successful URL clear or stale refresh also queues an edge purge. A full local clear and global maintenance transitions queue a complete edge purge. Where no queue worker has been seen in the last two minutes, the purge is sent to the CDN after the answer as well; the job stays and repeats it when a worker starts. Purge failures retry independently, so a temporary CDN API failure does not roll back the origin cache operation.
 
 ## Pages Behind A Gate That Opens Or Closes On A Schedule
 
@@ -254,7 +262,7 @@ lock path does not coordinate shared storage.
 
 `ResolveCachedUrlsForSurrogateKeysAction::run($keys)` returns the distinct union selected by page and site surrogate keys, including page URL fallbacks. Use this separately when the save emits surrogate-key invalidation; that path still clears immediately in scheduled mode. Its `pageIds()` and `siteIds()` methods let the clearing Action retain its existing page-first execution and subsequent pass over the site's addresses.
 
-A site key clears each address of the site once, however many records its page shows, and removes the address's index rows together. The site is fenced once, before anything is deleted, so a page made from then on is stored while the rest is still being cleared. A queued clear works for at most 40 seconds, then queues the rest behind the jobs that already wait, such as mail. While a clear of a site waits, a further change of that site joins it; a change saved after the clear has started queues another. An address that cannot be cleared does not keep the others: they are cleared, the job fails with the first reason, and it is tried up to three times.
+A site key clears each address of the site once, however many records its page shows, and removes the address's index rows together. The site is fenced once, before anything is deleted, so a page made from then on is stored while the rest is still being cleared. An address that cannot be cleared does not keep the others: they are cleared, then the first reason is reported and the whole store is taken away. A clear that an earlier version queued works for at most 40 seconds, then queues the rest behind the jobs that already wait.
 
 Both resolvers only read the current dependency index and page routes. They do not delete cache files, write stale rows, queue refreshes, or enact invalidation. Callers should resolve an explicit preview on demand and apply the save path's actual invalidation mode; URL selection alone does not imply that regeneration is scheduled.
 

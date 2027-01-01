@@ -66,13 +66,10 @@ final class RetirePrivateApplicationRoutesAction
             $this->forgetTracking();
             $cleared = true;
 
+            // Only a complete clear is recorded; anything left makes the next run clear again.
             if ($this->failures === []) {
                 // The origin is confirmed clear, so the edge purge may now run without refilling from it.
                 HtmlCachePrivateRoutePurge::query()->whereNull('purged_at')->whereNull('cancelled_at')->whereNull('origin_cleared_at')->update(['origin_cleared_at' => now()]);
-            }
-
-            // Only a complete clear is recorded; anything left makes the next run clear again.
-            if ($this->failures === []) {
                 Cache::forever(self::FINGERPRINT_KEY, $fingerprint);
             }
         }
@@ -166,6 +163,8 @@ final class RetirePrivateApplicationRoutesAction
             $store = resolve(HtmlCacheStore::class);
             $root = $store->root();
             $result = $store->deleteAll();
+            // Nobody waits for an answer here, and a private copy must be gone, not only out of reach.
+            $store->deleteOutdated();
         } catch (Throwable $throwable) {
             report($throwable);
             $this->fail('page cache', $throwable->getMessage());

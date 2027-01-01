@@ -11,6 +11,7 @@ use Capell\Core\Support\TableName;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
+use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Number;
@@ -129,7 +130,8 @@ final class BuildHtmlCacheUrlRowsAction
             ->where('status', true)
             ->whereNull('target_url')
             // An uninstalled extension leaves its addresses behind. No visitor can open them, so nothing is stored for them.
-            ->whereIn('pageable_type', ResolvePublicPageableMorphTypesAction::run());
+            // Nor can they open a draft or a page whose date has not come.
+            ->whereHasMorph('pageable', ResolvePublicPageableMorphTypesAction::run(), fn (BuilderContract $page): BuilderContract => $page->publishedDate());
 
         return SiteScope::applyForCurrentActor($query, denyWhenMissingActor: true);
     }

@@ -6,6 +6,7 @@ namespace Capell\HtmlCache\Actions;
 
 use Capell\Core\Models\Site;
 use Capell\HtmlCache\Enums\HtmlCacheKey;
+use Capell\HtmlCache\Exceptions\StaticSiteGenerationRunningException;
 use Capell\HtmlCache\Models\HtmlCacheGenerationRun;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -27,12 +28,12 @@ final class GenerateStaticSitesAction
     public function handle(Collection $sites): HtmlCacheGenerationRun
     {
         PruneHtmlCacheMetadataAction::run();
+        FailStalledMaintenanceGenerationRunsAction::run();
 
         $run = Cache::lock('capell-html-cache:static-generation:start', 10)->block(5, function () use ($sites): HtmlCacheGenerationRun {
             throw_if(
                 HtmlCacheGenerationRun::query()->where('status', HtmlCacheGenerationRun::STATUS_RUNNING)->exists(),
-                RuntimeException::class,
-                'A static HTML generation run is already active.',
+                new StaticSiteGenerationRunningException,
             );
 
             return HtmlCacheGenerationRun::query()->create([

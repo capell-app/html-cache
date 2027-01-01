@@ -20,7 +20,28 @@ final class ConfiguredHtmlCacheBypassRules
             return true;
         }
 
+        if ($this->isUnderForwardedPrefix($request) || $this->carriesInput($request)) {
+            return true;
+        }
+
         return $this->headerMatches($request);
+    }
+
+    /**
+     * A proxy can serve the site under a folder that the path it passes on does not hold. The page is the one of that
+     * folder, while a copy is kept under the path alone, so these pages are made for each visit.
+     */
+    public function isUnderForwardedPrefix(Request $request): bool
+    {
+        if (! $request->headers->has('X-Forwarded-Prefix')) {
+            return false;
+        }
+
+        // The framework decides whether the folder counts: the proxy must be trusted, and this header of it as well.
+        $withoutPrefix = clone $request;
+        $withoutPrefix->headers->remove('X-Forwarded-Prefix');
+
+        return $withoutPrefix->getBaseUrl() !== $request->getBaseUrl();
     }
 
     public function shouldBypassUrl(string $url): bool
@@ -34,17 +55,20 @@ final class ConfiguredHtmlCacheBypassRules
         return $this->pathMatches(Request::create($path));
     }
 
+    /**
+     * Laravel reads the JSON inside a request as input, for a visit to a page as well. A page list takes its page number
+     * from there, while a copy is kept under the address alone.
+     */
+    private function carriesInput(Request $request): bool
+    {
+        return ($request->isMethod('GET') || $request->isMethod('HEAD')) && $request->request->count() > 0;
+    }
+
     private function pathMatches(Request $request): bool
     {
         $path = $this->normalizedPath($request);
 
-        foreach ($this->configuredPatterns('capell-html-cache.bypass.paths') as $pattern) {
-            if ($this->matchesPathPattern($pattern, $path)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($this->configuredPatterns('capell-html-cache.bypass.paths'), fn (string $pattern): bool => $this->matchesPathPattern($pattern, $path));
     }
 
     private function cookieMatches(Request $request): bool

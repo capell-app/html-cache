@@ -7,9 +7,7 @@ use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
 use Capell\HtmlCache\Actions\BuildHtmlCacheEligibilityReportAction;
 use Capell\HtmlCache\Actions\ClaimStaleCachedUrlAction;
-use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
-use Capell\HtmlCache\Actions\ClearCachedUrlsForSurrogateKeysAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlStaleAction;
 use Capell\HtmlCache\Actions\RefreshCachedUrlAtomicallyAction;
 use Capell\HtmlCache\Actions\WriteRefreshedHtmlCacheFileAction;
@@ -199,12 +197,13 @@ it('does not add a full clear to ordinary standard-port domain saves', function 
     // Include legacy persisted explicit defaults before the saving observer normalises them.
     $domain->forceFill(['port' => $originalPort])->saveQuietly();
     $domain = SiteDomain::query()->whereKey($domain->getKey())->sole();
-    Queue::fake();
+    Storage::disk('page_cache')->put('https.example.test/form.html', 'old snapshot');
+    Storage::disk('page_cache')->put('https.another-site.test/form.html', 'another site');
 
     $domain->update(['port' => $savedPort]);
 
-    ClearAllHtmlCacheAction::assertNotPushed();
-    ClearCachedUrlsForSurrogateKeysAction::assertPushed();
+    Storage::disk('page_cache')->assertMissing('https.example.test/form.html');
+    Storage::disk('page_cache')->assertExists('https.another-site.test/form.html');
 })->with([[null, null], [443, 443], [null, 443]]);
 
 it('retains the literal legacy root for every standard origin context', function (array|string|null $context, bool $trusted, string $root): void {
@@ -277,12 +276,8 @@ it('rebuilds the origin through the existing request path after domain surrogate
         'cacheable_id' => 1, 'cached_at' => now(), 'last_seen_at' => now(),
     ]);
     Storage::disk('page_cache')->put('https.example.test/form.html', 'old snapshot');
-    Queue::fake();
     $domain->update(['port' => 443]);
-    ClearAllHtmlCacheAction::assertNotPushed();
-    ClearCachedUrlsForSurrogateKeysAction::assertPushed();
-    expect(ClearCachedUrlsForSurrogateKeysAction::run(['site-' . $domain->site_id]))->toBe(1)
-        ->and(Storage::disk('page_cache')->exists('https.example.test/form.html'))->toBeFalse();
+    Storage::disk('page_cache')->assertMissing('https.example.test/form.html');
 
     Route::get('/form', static fn (): Response => response('fresh origin snapshot', headers: ['Content-Type' => 'text/html', 'Cache-Control' => 'public']))->middleware(HtmlCacheMiddleware::class);
     $this->get($url)->assertOk()->assertSee('fresh origin snapshot');

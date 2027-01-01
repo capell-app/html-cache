@@ -64,9 +64,15 @@ Authenticated internal bypass disables both cache reads and writes; trusted
 refresh requests retain their separate read-bypass and publication behaviour.
 
 `bypass.ignored_query_parameters` is an application-owned list of tracking keys or
-patterns removed from GET/HEAD queries before cache decisions; its default is empty.
-`bypass.ignored_query_parameter_except_paths` preserves queries on configured
-acquisition endpoints. The query bag and `QUERY_STRING` are updated together.
+patterns removed from GET/HEAD queries before cache decisions. Its default is the
+click numbers of adverts, letters and social networks: `fbclid`, `gclid`, `gbraid`,
+`wbraid`, `dclid`, `msclkid`, `ttclid`, `twclid`, `li_fat_id`, `mc_cid` and `mc_eid`.
+Code that runs after the middleware no longer sees these names. Take a name off the
+list, or keep it for some paths with `bypass.ignored_query_parameter_except_paths`,
+where the application reads it on the server. `utm_*` is left alone, because Campaign
+Studio and Insights read it. The query bag and `QUERY_STRING` are updated together. A
+page that prints a removed value all the same is sent to that visitor only and never
+stored.
 
 The package contributes HTML and conditional translation cache consequences to
 Admin's editor-impact planner registry. Counts and measured timing estimates include

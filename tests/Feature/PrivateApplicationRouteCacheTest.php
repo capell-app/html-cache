@@ -22,10 +22,12 @@ use Capell\HtmlCache\Tests\Fixtures\ControllerFailingWithHttpError;
 use Capell\HtmlCache\Tests\Fixtures\FakeEdgePurgeProvider;
 use Capell\HtmlCache\Tests\Fixtures\MarkVisitorSpecificRequest;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
@@ -53,6 +55,9 @@ beforeEach(function (): void {
         ->withTranslations(slug: 'account-shell')
         ->create(['meta' => null]);
     resolve(ApplicationAreaRegistry::class)->register(new ApplicationAreaData(key: 'account', pageType: 'account'));
+
+    // Saving the site and its pages purges at once. Only what comes after that counts below.
+    Queue::fake();
 });
 
 /**
@@ -173,6 +178,7 @@ function runPushedPurges(): array
             $jobs[] = $job;
         }
     }
+
     Queue::fake();
 
     foreach ($jobs as $job) {
@@ -202,7 +208,7 @@ it('recognises the application middleware inside a group or behind another alias
         ->and($response->getContent())->not->toContain('Earlier visitor orders');
 })->with(['middleware group' => 'account-area', 'other alias' => 'account-page:account']);
 
-it('keeps the shared copy of a public page when one visitor\'s request is marked private', function (): void {
+it("keeps the shared copy of a public page when one visitor's request is marked private", function (): void {
     seedSharedAccountCopy('/public');
     Route::aliasMiddleware('mark-visitor-specific', MarkVisitorSpecificRequest::class);
     Route::middleware(['mark-visitor-specific', 'frontend.cache'])
@@ -354,11 +360,38 @@ it('fails closed when a fragment sidecar is left behind, naming it and keeping t
 
         expect(owedWholeSitePurges())->toBe(1);
     } finally {
-        chmod($disk->path('http.localhost/kept'), 0755);
+        // The clear may have moved the directory out of every visitor's reach before it failed to delete it.
+        foreach ($disk->allDirectories() as $directory) {
+            if (basename($directory) === 'kept') {
+                chmod($disk->path($directory), 0755);
+            }
+        }
     }
 
     // An incomplete clear is not recorded, so the next run clears again.
     $this->artisan('capell:html-cache:retire-private-routes')->assertSuccessful();
+    expect(nonErrorPageCacheFiles())->toBe([]);
+});
+
+it('deletes every private copy however long that takes, so a large site can still deploy', function (): void {
+    foreach (range(1, 5) as $visitor) {
+        Storage::disk('page_cache')->put('http.localhost/account/' . $visitor . '.html', '<main>Earlier visitor orders</main>');
+    }
+
+    registerAccountRoute('/account', cacheOutsideApplication: true);
+    // A second passes at every look at the clock, so whatever has a limit runs out of time.
+    $startedAt = CarbonImmutable::now();
+    $looks = 0;
+    Date::setTestNow(static function () use ($startedAt, &$looks): CarbonImmutable {
+        return $startedAt->addSeconds(++$looks);
+    });
+
+    try {
+        $this->artisan('capell:html-cache:retire-private-routes')->assertSuccessful();
+    } finally {
+        Date::setTestNow();
+    }
+
     expect(nonErrorPageCacheFiles())->toBe([]);
 });
 
@@ -441,6 +474,7 @@ it('retries a refused whole-site purge from the schedule until the provider conf
     if (! $scheduled instanceof Event) {
         throw new LogicException('The private-route purge delivery must be scheduled.');
     }
+
     $scheduled->run(app());
     runPushedPurges();
 
@@ -542,6 +576,7 @@ it('keeps a purge owed when a new deploy reopens it while an earlier worker is s
     $this->artisan('capell:html-cache:retire-private-routes')->assertSuccessful();
     $purge = HtmlCachePrivateRoutePurge::query()->firstOrFail();
     $purge->update(['purged_at' => null]);
+
     $ready = $purge->refresh();
 
     // A worker selected the ready debt; before it acknowledges, a new deploy reopens the debt.
@@ -559,7 +594,7 @@ it('keeps a purge owed when a new deploy reopens it while an earlier worker is s
         ->and($row->origin_cleared_at)->toBeNull();
 
     // The new deploy clears the origin; its inline delivery then purges the row and only then reports success.
-    $provider->afterAccepted(static fn () => null);
+    $provider->afterAccepted(static fn (): null => null);
     Cache::forget(RetirePrivateApplicationRoutesAction::FINGERPRINT_KEY);
     seedSharedAccountCopy('/account');
     $this->artisan('capell:html-cache:retire-private-routes')->assertSuccessful();

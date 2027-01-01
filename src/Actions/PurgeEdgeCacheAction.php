@@ -9,6 +9,8 @@ use Capell\HtmlCache\Contracts\ReportsEdgePurgeResponses;
 use Capell\HtmlCache\Data\EdgeCachePurgeData;
 use Capell\HtmlCache\Data\EdgePurgeThrottleSettingsData;
 use Capell\HtmlCache\Support\Cache\EdgePurge\EdgePurgeLogger;
+use Capell\HtmlCache\Support\Cache\Purgers\NullCachePurger;
+use Capell\HtmlCache\Support\Cache\RefreshWorkerHeartbeat;
 use Closure;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository;
@@ -47,6 +49,9 @@ final class PurgeEdgeCacheAction implements ShouldBeUnique
 
     /** @var list<array{EdgeCachePurgeData, bool}>|null */
     private static ?array $batch = null;
+
+    /** @var list<array{EdgeCachePurgeData, bool}> purges of this request whose job no worker takes */
+    private static array $unsent = [];
 
     /**
      * Collect every purge requested while the callback runs and send them as
@@ -96,6 +101,11 @@ final class PurgeEdgeCacheAction implements ShouldBeUnique
 
         DB::afterCommit(static function () use ($purge, $urlScopedTags): void {
             self::dispatch($purge, $urlScopedTags);
+
+            if (self::nobodyTakesTheJob()) {
+                self::$unsent[] = [$purge, $urlScopedTags];
+                defer(self::sendUnsent(...), 'capell-html-cache:purge-without-a-worker', always: true);
+            }
         });
     }
 
@@ -152,6 +162,39 @@ final class PurgeEdgeCacheAction implements ShouldBeUnique
             RuntimeException::class,
             'Unable to purge the edge HTML cache.',
         );
+    }
+
+    /**
+     * Without a worker the job waits, and a CDN would go on showing the old page. The purge is
+     * sent once more after the answer then. The job stays, and catches up when this one fails.
+     */
+    private static function sendUnsent(): void
+    {
+        $purges = self::$unsent;
+        self::$unsent = [];
+
+        if ($purges === []) {
+            return;
+        }
+
+        try {
+            [$purge, $urlScopedTags] = self::merge($purges);
+            self::make()->handle($urlScopedTags && $purge->urls !== [] && ! $purge->purgeAll ? new EdgeCachePurgeData(urls: $purge->urls) : $purge);
+        } catch (Throwable $throwable) {
+            report($throwable);
+        }
+    }
+
+    private static function nobodyTakesTheJob(): bool
+    {
+        if (resolve(CachePurger::class) instanceof NullCachePurger) {
+            return false;
+        }
+
+        $connection = config()->string('queue.default', 'sync');
+
+        return ! in_array(config(sprintf('queue.connections.%s.driver', $connection)), ['sync', 'deferred', 'background'], true)
+            && ! resolve(RefreshWorkerHeartbeat::class)->isAlive($connection);
     }
 
     /**

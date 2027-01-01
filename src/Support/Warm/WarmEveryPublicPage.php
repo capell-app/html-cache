@@ -8,6 +8,7 @@ use Capell\Core\Contracts\RuntimeRefreshWarmer;
 use Capell\Core\Models\SiteDomain;
 use Capell\HtmlCache\Jobs\WarmPageUrlBatchJob;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Artisan;
 use Override;
 
 /**
@@ -29,13 +30,19 @@ final class WarmEveryPublicPage implements RuntimeRefreshWarmer
             return;
         }
 
+        // A worker that already runs holds the code from before the deploy and would store pages drawn with it. Core
+        // restarts the workers too, but only after this.
+        rescue(static fn (): int => Artisan::call('queue:restart'));
+
         SiteDomain::query()
             ->enabled()
             ->whereHas('site', fn (Builder $query): Builder => $query->enabled())
             ->orderBy('id')
             ->select('id')
             ->each(function (SiteDomain $siteDomain): void {
-                WarmPageUrlBatchJob::dispatch($siteDomain->id);
+                // Noted before it is queued: with no worker at all, nothing else would ever tell.
+                StoredPagesRebuild::begins($siteDomain->id);
+                dispatch(new WarmPageUrlBatchJob($siteDomain->id));
             });
     }
 }

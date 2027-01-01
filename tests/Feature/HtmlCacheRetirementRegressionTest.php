@@ -23,7 +23,6 @@ use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\StatelessPaginationRequest;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
 use Illuminate\Database\DatabaseTransactionRecord;
-use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +30,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
-require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
+require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
 uses(HtmlCacheTestCase::class);
 
@@ -53,8 +52,7 @@ function retirementRegressionIndex(string $url, ?int $siteId, ?int $domainId): C
 function retirementRegressionPurgeRegistrations(Closure $operation): int
 {
     return DB::transaction(function () use ($operation): int {
-        $manager = app('db.transactions');
-        assert($manager instanceof DatabaseTransactionsManager);
+        $manager = resolve('db.transactions');
         $transaction = $manager->getPendingTransactions()->last();
         assert($transaction instanceof DatabaseTransactionRecord);
         $operation();
@@ -86,11 +84,13 @@ it('removes the actual PageCache artefacts through the shared retirement and cle
     if ($entry === 'fragment retirement') {
         $request->headers->set(StatelessPaginationRequest::FRAGMENT_HEADER, 'articles');
     }
+
     app()->instance('request', $request);
     $pageCache = resolve(PageCache::class);
     foreach ([200, 404] as $status) {
         expect($pageCache->cache($this->beginCacheRender($request), response('stored public output', $status, ['Content-Type' => 'text/html', 'Cache-Control' => 'public'])))->toBeTrue();
     }
+
     expect($pageCache->getCachePage($request))->toBe('stored public output')
         ->and($pageCache->getCacheErrorPage($request))->toBe('stored public output');
     $artefacts = Storage::disk('page_cache')->allFiles();
@@ -98,6 +98,7 @@ it('removes the actual PageCache artefacts through the shared retirement and cle
     foreach ($artefacts as $artefact) {
         Storage::disk('page_cache')->put($artefact . PageCache::FRAGMENT_METADATA_EXTENSION, 'old fragment metadata');
     }
+
     $index = retirementRegressionIndex($request->fullUrl(), $domain->site_id, $domain->id);
 
     if ($entry === 'clear') {
@@ -135,6 +136,7 @@ it('clears only null-exact site and domain ownership for string and row inputs',
         Storage::disk('page_cache')->put($neighbourPath, 'neighbour output');
         Storage::disk('page_cache')->put($neighbourPath . PageCache::FRAGMENT_METADATA_EXTENSION, 'neighbour fragments');
     }
+
     // The supplied domain is the exact scope, including explicitly null ownership.
     $scope = (new SiteDomain)->forceFill([...$domain->getAttributes(), 'id' => $domainId, 'site_id' => $siteId]);
 
@@ -144,6 +146,7 @@ it('clears only null-exact site and domain ownership for string and row inputs',
     foreach ($neighbours as $index) {
         expect($index->fresh())->not->toBeNull();
     }
+
     foreach ([false, true] as $error) {
         $targetPath = $paths->pathForRequestUrl($url, $domain, error: $error);
         $neighbourPath = $paths->pathForRequestUrl($url, $neighbour, error: $error);
@@ -157,6 +160,8 @@ it('clears only null-exact site and domain ownership for string and row inputs',
 it('rejects a supplied domain outside the selected row ownership before deleting anything', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     $neighbour = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'neighbour.test', 'path' => null]);
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/index';
     $target = retirementRegressionIndex($url, $domain->site_id, $domain->id);
     $foreign = retirementRegressionIndex($url, $neighbour->site_id, $neighbour->id);
@@ -214,6 +219,7 @@ it('retains historical ownership when a model clear follows its cached URL calle
     } else {
         expect(ClearCachedUrlsForModelAction::run($target->cacheable_type, $target->cacheable_id))->toBe(1);
     }
+
     expect($target->fresh())->toBeNull()
         ->and($foreign->fresh())->not->toBeNull()
         ->and(Storage::disk('page_cache')->exists($targetPath))->toBeFalse()
@@ -227,6 +233,7 @@ it('forgets the actual stored aliases and encoded keys without a second filename
     foreach ([200, 404] as $status) {
         expect($cache->cache($this->beginCacheRender($request), response('stored output', $status, ['Content-Type' => 'text/html'])))->toBeTrue();
     }
+
     $files = Storage::disk('page_cache')->allFiles();
     expect($files)->toHaveCount(2);
     foreach ($files as $file) {
@@ -251,10 +258,10 @@ it('rejects directory clears that could escape the current domain scope', functi
 it('adds rendered URL dependencies within the exact current ownership and keeps earlier links', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     $neighbour = SiteDomain::factory()->create();
+    $page = Page::factory()->recycle($domain->site)->withTranslations()->create();
     $url = 'https://example.test/index';
     $obsolete = retirementRegressionIndex($url, $domain->site_id, $domain->id);
     $foreign = retirementRegressionIndex($url, $neighbour->site_id, $neighbour->id);
-    $page = Page::factory()->recycle($domain->site)->withTranslations()->create();
 
     RecordCachedModelUrlsAction::run($url, [$page->getMorphClass() => [$page->id]]);
 
@@ -269,6 +276,7 @@ it('preserves the anonymous default HTML for visitor-specific retirement and mid
     bindHtmlCacheFrontendContext(Page::factory()->recycle($domain->site)->withTranslations()->create());
     $default = Request::create('https://example.test/pricing');
     $default->headers->remove('Accept-Language');
+
     app()->instance('request', $default);
     $pageCache = resolve(PageCache::class);
     expect($pageCache->cache($this->beginCacheRender($default), response('anonymous default HTML', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'public'])))->toBeTrue();
@@ -291,6 +299,7 @@ it('preserves the anonymous default HTML for visitor-specific retirement and mid
     } else {
         $request->setMethod('POST');
     }
+
     app()->instance('request', $request);
     $private = response('visitor-specific output', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'private, no-store']);
     if ($entry === 'action') {
@@ -298,6 +307,7 @@ it('preserves the anonymous default HTML for visitor-specific retirement and mid
     } else {
         expect(resolve(HtmlCacheMiddleware::class)->handle($request, fn (): Response => $private)->getContent())->toBe('visitor-specific output');
     }
+
     expect($index->fresh())->not->toBeNull()
         ->and($pageCache->getCachePage($default))->toBe('anonymous default HTML');
     app()->instance('request', $default);
@@ -311,6 +321,7 @@ it('validates refresh queries before missing-domain eviction', function (bool $r
     if ($registered) {
         SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     }
+
     $canonical = 'https://example.test/index';
     $request = Request::create($canonical);
     app()->instance('request', $request);
@@ -337,6 +348,8 @@ it('propagates refresh purge suppression through middleware retirement', functio
     Queue::fake();
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext(Page::factory()->recycle($domain->site)->withTranslations()->create());
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/purge-suppression';
     $index = retirementRegressionIndex($url, $domain->site_id, $domain->id);
     $request = Request::create($url);
@@ -354,6 +367,7 @@ it('propagates refresh purge suppression through middleware retirement', functio
     if ($pathRule) {
         config()->set('capell-html-cache.bypass.paths', ['/purge-suppression']);
     }
+
     $registrations = retirementRegressionPurgeRegistrations(function () use ($stale, $suppress): void {
         expect(fn () => RefreshCachedUrlAtomicallyAction::run($stale, $suppress))->toThrow(StaleCachedUrlNotApplicableException::class);
     });
@@ -372,6 +386,7 @@ it('removes historical stored filenames alongside current keys', function (strin
     $url = 'https://example.test' . $path;
     $index = retirementRegressionIndex($url, $domain->site_id, $domain->id);
     $index->update(['path' => $path]);
+
     $paths = resolve(HtmlCachePathResolver::class);
     $historical = 'https.example.test' . $path;
     $artefacts = [];
@@ -381,9 +396,11 @@ it('removes historical stored filenames alongside current keys', function (strin
             $artefacts[] = $file . PageCache::FRAGMENT_METADATA_EXTENSION;
         }
     }
+
     foreach ($artefacts as $file) {
         Storage::disk('page_cache')->put($file, 'old output');
     }
+
     if ($entry === 'string clear' || $entry === 'row clear') {
         expect(ClearCachedUrlAction::run($entry === 'row clear' ? $index : $url, $domain))->toBeTrue();
     } elseif ($entry === 'request retirement') {
@@ -403,9 +420,11 @@ it('removes historical stored filenames alongside current keys', function (strin
             expect(retireDeclaredHtmlCacheOriginResponse(Request::create($url), response('private', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'private']), $stale))->not->toBeNull();
         }
     }
+
     foreach ($artefacts as $file) {
         expect(Storage::disk('page_cache')->exists($file))->toBeFalse();
     }
+
     expect($index->fresh())->toBeNull();
 })->with(['/index', '/space%20name', '/caf%C3%A9', '/section%2Fpage'])->with(['string clear', 'row clear', 'request retirement', 'queued retirement', 'obsolete domain']);
 
@@ -415,6 +434,7 @@ it('clears fragment HTML error files and sidecars before serving fresh fragments
     $url = 'https://example.test' . $path;
     $index = retirementRegressionIndex($url, $domain->site_id, $domain->id);
     $index->update(['path' => Request::create($url)->getPathInfo()]);
+
     app()->instance('request', Request::create($url));
     $cache = resolve(PageCache::class);
     foreach ([null, 'articles', 'navigation'] as $fragment) {
@@ -422,16 +442,19 @@ it('clears fragment HTML error files and sidecars before serving fresh fragments
         if ($fragment !== null) {
             $request->headers->set(StatelessPaginationRequest::FRAGMENT_HEADER, $fragment);
         }
+
         app()->instance('request', $request);
         foreach ([200, 404] as $status) {
             expect($cache->cache($this->beginCacheRender($request), response('old fragment HTML', $status, ['Content-Type' => 'text/html'])))->toBeTrue();
         }
     }
+
     $files = Storage::disk('page_cache')->allFiles();
     expect($files)->toHaveCount(6);
     foreach ($files as $file) {
         Storage::disk('page_cache')->put($file . PageCache::FRAGMENT_METADATA_EXTENSION, 'old metadata');
     }
+
     $neighbours = ['https.neighbour.test/pc__index__pc~0123456789abcdef.html', 'https.example.test/other~0123456789abcdef.404.html'];
     foreach ($neighbours as $file) {
         Storage::disk('page_cache')->put($file, 'neighbour');
@@ -442,11 +465,14 @@ it('clears fragment HTML error files and sidecars before serving fresh fragments
         expect(Storage::disk('page_cache')->exists($file))->toBeFalse($file)
             ->and(Storage::disk('page_cache')->exists($file . PageCache::FRAGMENT_METADATA_EXTENSION))->toBeFalse();
     }
+
     foreach ($neighbours as $file) {
         expect(Storage::disk('page_cache')->get($file))->toBe('neighbour');
     }
+
     $request = Request::create($url);
     $request->headers->set(StatelessPaginationRequest::FRAGMENT_HEADER, 'articles');
+
     app()->instance('request', $request);
     expect($cache->getCachePage($request))->toBeFalse()
         ->and($cache->getCacheErrorPage($request))->toBeFalse();
@@ -457,11 +483,14 @@ it('clears fragment HTML error files and sidecars before serving fresh fragments
 
 it('serves baseline JSON responses when a rejected URL has no safe cache key', function (bool $bypass, string $entry): void {
     SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $request = Request::create('https://example.test/version..2');
     app()->instance('request', $request);
     if ($bypass) {
         config()->set('capell-html-cache.bypass.paths', ['/version..2']);
     }
+
     $origin = response()->json(['version' => '2']);
     if ($entry === 'action') {
         expect(retireDeclaredHtmlCacheOriginResponse($request, $origin))->toBeNull();
@@ -469,6 +498,7 @@ it('serves baseline JSON responses when a rejected URL has no safe cache key', f
     } else {
         $response = resolve(HtmlCacheMiddleware::class)->handle($request, fn (): Symfony\Component\HttpFoundation\Response => $origin);
     }
+
     expect($response->getStatusCode())->toBe(200)
         ->and($response->getContent())->toBe('{"version":"2"}')
         ->and(Storage::disk('page_cache')->allFiles())->toBe([]);
@@ -477,9 +507,12 @@ it('serves baseline JSON responses when a rejected URL has no safe cache key', f
 
 it('skips keyless URLs across clear and stale queue callers', function (string $entry): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/version..2';
     $index = retirementRegressionIndex($url, $domain->site_id, $domain->id);
     $index->update(['path' => '/version..2']);
+
     $result = match ($entry) {
         'string clear' => ClearCachedUrlAction::run($url, $domain),
         'row clear' => ClearCachedUrlAction::run($index),
@@ -505,15 +538,18 @@ it('rejects stored files outside the row domain and symlinked ancestors', functi
     foreach ([false, true] as $error) {
         $disk->put($paths->pathForRequestUrl($url, $domain, error: $error), 'target');
     }
+
     $foreignBase = 'https.neighbour.test/old-index';
     foreach (['.html', '.404.html', '.html.fragments.json', '.404.html.fragments.json'] as $extension) {
         $disk->put($foreignBase . $extension, 'foreign output');
     }
+
     $storedBase = $foreignBase;
     if ($symlinked) {
         expect(symlink($disk->path('https.neighbour.test'), $disk->path('https.example.test/linked')))->toBeTrue();
         $storedBase = 'https.example.test/linked/old-index';
     }
+
     $stale = StaleCachedUrl::query()->create([
         'url' => $url, 'url_hash' => CachedModelUrl::hashUrl($url), 'path' => '/index',
         'stale_key' => StaleCachedUrl::staleKey(CachedModelUrl::hashUrl($url), $domain->site_id, $domain->id, '/index'),
@@ -526,8 +562,10 @@ it('rejects stored files outside the row domain and symlinked ancestors', functi
     foreach (['.html', '.404.html', '.html.fragments.json', '.404.html.fragments.json'] as $extension) {
         expect($disk->get($foreignBase . $extension))->toBe('foreign output');
     }
+
     foreach ([false, true] as $error) {
         expect($disk->exists($paths->pathForRequestUrl($url, $domain, error: $error)))->toBeFalse();
     }
+
     expect($index->fresh())->toBeNull();
 })->with(['foreign domain' => false, 'symlinked directory' => true]);

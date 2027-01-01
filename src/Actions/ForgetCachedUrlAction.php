@@ -27,6 +27,7 @@ final class ForgetCachedUrlAction
         if (! resolve(HtmlCachePathResolver::class)->hasSafeKey($request)) {
             return false;
         }
+
         $resolved = Schema::hasTable((new SiteDomain)->getTable()) ? LoadSiteDomainFromUrlAction::run($request->fullUrl()) : null;
         $domain = is_array($resolved) ? $resolved[0] : null;
         $hasIndex = Schema::hasTable((new CachedModelUrl)->getTable());
@@ -44,7 +45,7 @@ final class ForgetCachedUrlAction
             store: $store,
         );
         if ($hasIndex) {
-            $rows->delete();
+            CachedModelUrl::forgetRows($rows);
         }
 
         return $deleted;

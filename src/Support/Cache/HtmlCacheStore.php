@@ -6,15 +6,21 @@ namespace Capell\HtmlCache\Support\Cache;
 
 use Capell\Core\Support\PublicRead\PublicArtefactPermit;
 use Capell\HtmlCache\Data\HtmlCacheClearResult;
+use Carbon\CarbonImmutable;
 use Closure;
+use FilesystemIterator;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\Filesystem as NativeFilesystem;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Support\Facades\File;
 use League\Flysystem\CorruptedPathDetected;
 use League\Flysystem\PathTraversalDetected;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
+use SplFileInfo;
 use Throwable;
+use UnexpectedValueException;
 
 final class HtmlCacheStore
 {
@@ -31,7 +37,13 @@ final class HtmlCacheStore
     public const array STATIC_ARTEFACT_DIRECTORIES = ['error', 'maintenance'];
 
     /** The top-level directories this package and the static page manifests write: one per origin, port and page kind. */
-    private const string STORED_COPY_DIRECTORY = '/^(?:https?\..+|~port-\d+|error|maintenance)$/D';
+    private const string STORED_COPY_DIRECTORY = '/^(?:https?\..+|~port-\d+|~outdated-[0-9a-f]{32}|error|maintenance)$/D';
+
+    /** Where pages go that nobody may be shown any more, until they are deleted. The name cannot be guessed, as the folder is public. */
+    private const string OUTDATED_DIRECTORY = '/^~outdated-[0-9a-f]{32}$/D';
+
+    /** How long a clear goes on deleting what it has set aside, while somebody waits for it. */
+    private const float SECONDS_OF_DELETING = 0.25;
 
     /** What Core's lockdown leaves in the page cache it serves, and how it names the live one it moved aside. */
     private const string LOCKDOWN_MARKER = '.capell-lockdown-cache.json';
@@ -380,9 +392,93 @@ final class HtmlCacheStore
         return resolve(HtmlCachePublicationGuard::class)->invalidate(fn (): bool => $this->disk->deleteDirectory($directory));
     }
 
-    public function deleteAll(): HtmlCacheClearResult
+    /**
+     * No page is served any more once this returns, however many there were: each top-level directory is renamed,
+     * which is one step. Deleting them comes after. What is left of that is done by deleteOutdated().
+     *
+     * @param  (Closure(): mixed)|null  $beforeNewPages  runs once all pages are gone and before a new one can be stored
+     */
+    public function deleteAll(?Closure $beforeNewPages = null): HtmlCacheClearResult
     {
-        return resolve(HtmlCachePublicationGuard::class)->invalidate($this->deleteAllFiles(...));
+        $result = resolve(HtmlCachePublicationGuard::class)->invalidate(function () use ($beforeNewPages): HtmlCacheClearResult {
+            $result = $this->setAllAside();
+
+            if ($beforeNewPages instanceof Closure && $result->successful()) {
+                $beforeNewPages();
+            }
+
+            return $result;
+        });
+
+        $this->deleteOutdated(self::SECONDS_OF_DELETING);
+
+        return $result;
+    }
+
+    /**
+     * What deleteAll() does, for the pages of some hosts only. Nothing happens when none is stored for them.
+     *
+     * @param  Closure(string): bool  $isChosen  gets a host in lower case
+     * @param  (Closure(): mixed)|null  $beforeNewPages  see deleteAll()
+     */
+    public function deleteHosts(Closure $isChosen, ?Closure $beforeNewPages = null): HtmlCacheClearResult
+    {
+        if (! $beforeNewPages instanceof Closure && $this->hostDirectories($isChosen) === []) {
+            return new HtmlCacheClearResult;
+        }
+
+        $result = resolve(HtmlCachePublicationGuard::class)->invalidate(function () use ($isChosen, $beforeNewPages): HtmlCacheClearResult {
+            $result = $this->setDirectoriesAside($this->hostDirectories($isChosen));
+
+            if ($beforeNewPages instanceof Closure && $result->successful()) {
+                $beforeNewPages();
+            }
+
+            return $result;
+        });
+
+        $this->deleteOutdated(self::SECONDS_OF_DELETING);
+
+        return $result;
+    }
+
+    /**
+     * Deletes pages that were set aside. Returns whether none is left.
+     *
+     * @param  float|null  $seconds  for this long at most, or until all are gone
+     */
+    public function deleteOutdated(?float $seconds = null): bool
+    {
+        $deadline = $seconds === null ? null : CarbonImmutable::now()->addMilliseconds((int) ($seconds * 1000));
+
+        foreach ($this->outdatedDirectories() as $directory) {
+            try {
+                // Never through a link: only the link itself goes.
+                $entries = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS | FilesystemIterator::CURRENT_AS_FILEINFO),
+                    RecursiveIteratorIterator::CHILD_FIRST,
+                    RecursiveIteratorIterator::CATCH_GET_CHILD,
+                );
+            } catch (UnexpectedValueException) {
+                // Another clear has just deleted it, or this account may not read it. No visitor can reach it either way.
+                continue;
+            }
+
+            foreach ($entries as $entry) {
+                if ($deadline instanceof CarbonImmutable && CarbonImmutable::now()->greaterThanOrEqualTo($deadline)) {
+                    return false;
+                }
+
+                if ($entry instanceof SplFileInfo) {
+                    // Another process may be deleting the same pages.
+                    $entry->isDir() && ! $entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+                }
+            }
+
+            @rmdir($directory);
+        }
+
+        return $this->outdatedDirectories() === [];
     }
 
     /** Whether anything this package stored is still where a web server can read it. */
@@ -543,29 +639,66 @@ final class HtmlCacheStore
         return $this->pageDirectory === null ? null : $this->pageDirectory . substr($file, strlen($domainDirectory));
     }
 
-    private function deleteAllFiles(): HtmlCacheClearResult
+    /** @return list<string> */
+    private function outdatedDirectories(): array
     {
-        $deletedDirectories = [];
-        $deletedFiles = [];
-        $failedDirectories = [];
-        $failedFiles = [];
+        $root = $this->root();
+        $entries = is_dir($root) ? scandir($root) : false;
+
+        return array_values(array_map(
+            static fn (string $entry): string => $root . '/' . $entry,
+            array_filter(
+                $entries === false ? [] : $entries,
+                static fn (string $entry): bool => preg_match(self::OUTDATED_DIRECTORY, $entry) === 1 && is_dir($root . '/' . $entry) && ! is_link($root . '/' . $entry),
+            ),
+        ));
+    }
+
+    /** Renames a directory into the one for outdated pages. False when this disk cannot do that. */
+    private function setAside(string $directory, string $outdatedDirectory): bool
+    {
+        $path = $this->diskPath($directory);
+
+        if (is_link($path)) {
+            return false;
+        }
+
+        // Where this cannot be done, the caller deletes the pages one by one instead.
+        if (! is_dir($outdatedDirectory) && ! @mkdir($outdatedDirectory, 0775) && ! is_dir($outdatedDirectory)) {
+            return false;
+        }
+
+        return @rename($path, $outdatedDirectory . '/' . str_replace('/', '~', $directory));
+    }
+
+    /**
+     * The directories that hold the pages of these hosts, at any port.
+     *
+     * @param  Closure(string): bool  $isChosen
+     * @return list<string>
+     */
+    private function hostDirectories(Closure $isChosen): array
+    {
+        $directories = [];
 
         foreach ($this->directories() as $directory) {
-            if (self::isStaticArtefactDirectory($directory)) {
-                continue;
-            }
-
-            try {
-                HtmlCacheFilesystem::assertContainedPath($this->diskPath($directory), $this->root());
-                if ($this->disk->deleteDirectory($directory)) {
-                    $deletedDirectories[] = $directory;
-                } else {
-                    $failedDirectories[] = $directory;
-                }
-            } catch (Throwable $throwable) {
-                $failedDirectories[] = sprintf('%s (%s)', $directory, $throwable->getMessage());
-            }
+            $directories = [...$directories, ...(preg_match('/^~port-\d+$/', $directory) === 1 ? $this->directories($directory) : [$directory])];
         }
+
+        return array_values(array_filter(
+            $directories,
+            static fn (string $directory): bool => preg_match('/^https?\.(.+)$/', basename($directory), $matches) === 1 && $isChosen(mb_strtolower($matches[1])),
+        ));
+    }
+
+    private function setAllAside(): HtmlCacheClearResult
+    {
+        $directories = $this->setDirectoriesAside(array_values(array_filter(
+            $this->directories(),
+            static fn (string $directory): bool => ! self::isStaticArtefactDirectory($directory) && preg_match(self::OUTDATED_DIRECTORY, $directory) !== 1,
+        )));
+        $deletedFiles = [];
+        $failedFiles = [];
 
         foreach ($this->files() as $file) {
             try {
@@ -581,11 +714,34 @@ final class HtmlCacheStore
         }
 
         return new HtmlCacheClearResult(
-            deletedDirectories: $deletedDirectories,
+            deletedDirectories: $directories->deletedDirectories,
             deletedFiles: $deletedFiles,
-            failedDirectories: $failedDirectories,
+            failedDirectories: $directories->failedDirectories,
             failedFiles: $failedFiles,
         );
+    }
+
+    /** @param  list<string>  $directories */
+    private function setDirectoriesAside(array $directories): HtmlCacheClearResult
+    {
+        $outdatedDirectory = $this->root() . '/~outdated-' . bin2hex(random_bytes(16));
+        $deletedDirectories = [];
+        $failedDirectories = [];
+
+        foreach ($directories as $directory) {
+            try {
+                HtmlCacheFilesystem::assertContainedPath($this->diskPath($directory), $this->root());
+                if ($this->setAside($directory, $outdatedDirectory) || $this->disk->deleteDirectory($directory)) {
+                    $deletedDirectories[] = $directory;
+                } else {
+                    $failedDirectories[] = $directory;
+                }
+            } catch (Throwable $throwable) {
+                $failedDirectories[] = sprintf('%s (%s)', $directory, $throwable->getMessage());
+            }
+        }
+
+        return new HtmlCacheClearResult(deletedDirectories: $deletedDirectories, failedDirectories: $failedDirectories);
     }
 
     private function safeRootPath(): string

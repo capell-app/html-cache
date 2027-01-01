@@ -1108,6 +1108,8 @@ it('deletes obsolete stale cache files and indexed urls when the domain no longe
         'attempts' => 1,
     ]);
 
+    // Only what is purged from here on counts: making the fixtures cleared pages too.
+    Queue::fake();
     RefreshCachedUrlAtomicallyAction::run($staleCachedUrl, $suppressInlineEdgePurge);
 
     expect(Storage::disk('page_cache')->exists($cachePath))->toBeFalse()
@@ -1878,6 +1880,8 @@ it('processes stale cache command with the requested limit and optional edge pur
         $options['--suppress-inline-edge-purge'] = true;
     }
 
+    // Only what is purged from here on counts: making the fixtures cleared pages too.
+    Queue::fake();
     $this->artisan('capell:html-cache:process-stale', $options)
         ->expectsOutput(__('capell-html-cache::cache.refresh_summary', ['succeeded' => 1, 'failed' => 0, 'deferred' => 0, 'not_applicable' => 0, 'attempted' => 1]))
         ->assertSuccessful();
@@ -2426,6 +2430,8 @@ it('purges the edge for a url once its refresh replaces the copy a live-worker s
         'cached_at' => now(),
         'last_seen_at' => now(),
     ]);
+    // Only what is purged from here on counts: making the fixtures cleared pages too.
+    Queue::fake();
     // Durable-queue detection only; set after the fixtures so their observers keep the test queue.
     config()->set('queue.default', 'edge-refresh-test');
     config()->set('queue.connections.edge-refresh-test', ['driver' => 'database']);

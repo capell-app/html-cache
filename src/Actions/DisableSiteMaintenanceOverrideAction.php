@@ -14,7 +14,7 @@ use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * Per-site "Disable override" action. Idempotent: if the override is already
+ * Per-site "Put this site back online" action. Idempotent: if the override is already
  * off (for example, disabled a moment ago by another admin), this is a no-op
  * rather than a redundant purge.
  */

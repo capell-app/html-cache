@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\Core\Exceptions\RefusedWithReasonException;
 use Capell\Core\Models\Site;
 use Capell\Frontend\Support\Maintenance\MaintenanceManifestStore;
 use Capell\HtmlCache\Data\EdgeCachePurgeData;
@@ -12,10 +13,9 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
-use RuntimeException;
 
 /**
- * Per-site "Enable override" action. Only offered on a row already in the
+ * Per-site "Take this site offline" action. Only offered on a row already in the
  * Generated state, but re-reads the manifest before writing: if the site's
  * generated output was cleared out from under this request (a concurrent
  * manifest change), the precondition is enforced here too, not only in the
@@ -41,8 +41,8 @@ final class EnableSiteMaintenanceOverrideAction
 
         throw_if(
             $domains === [],
-            RuntimeException::class,
-            'This site has no generated maintenance page yet. Prepare it before enabling its override.',
+            RefusedWithReasonException::class,
+            (string) __('capell-html-cache::admin.refused.site_not_prepared'),
         );
 
         if (data_get($manifest, 'sites.' . $siteId . '.active') === true) {

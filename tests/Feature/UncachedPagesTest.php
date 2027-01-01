@@ -12,9 +12,12 @@ use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\SiteDomain;
 use Capell\Frontend\Actions\Performance\RecordExtensionRenderContributionAction;
 use Capell\HtmlCache\Actions\BuildUncachedPagesAction;
+use Capell\HtmlCache\Actions\Dashboard\BuildHtmlCacheDashboardStatsAction;
+use Capell\HtmlCache\Actions\Dashboard\BuildHtmlCacheUrlRowsAction;
 use Capell\HtmlCache\Actions\EnsureHtmlCachePermissionsAction;
 use Capell\HtmlCache\Data\UncachedPageData;
 use Capell\HtmlCache\Data\UncachedPagesData;
+use Capell\HtmlCache\Enums\HtmlCacheEligibilityReason;
 use Capell\HtmlCache\Enums\HtmlCachePermission;
 use Capell\HtmlCache\Filament\Pages\UncachedPagesPage;
 use Capell\HtmlCache\Models\CachedModelUrl;
@@ -209,6 +212,30 @@ it('shows anonymous diagnose reasons when an authenticated admin views uncached 
     expect(Auth::user())->toBe($admin)
         ->and(request())->toBe($previousRequest);
 });
+
+it('counts and lists only pages a visitor can open as not stored', function (int $visibleFrom, ?int $visibleUntil): void {
+    // Catches: an owner's own drafts reported as public pages that are missing from the cache.
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'open.test', 'path' => null]);
+    uncachedPageUrl($domain, '/open');
+    $closed = uncachedPageUrl($domain, '/closed');
+    Page::query()->whereKey($closed->pageable_id)->update([
+        'visible_from' => now()->addDays($visibleFrom),
+        'visible_until' => $visibleUntil === null ? null : now()->addDays($visibleUntil),
+    ]);
+    $counted = BuildHtmlCacheDashboardStatsAction::run()->pageUrls;
+
+    expect(collect(BuildUncachedPagesAction::run()->pages)->pluck('url')->all())
+        ->toContain('https://open.test/open')->not->toContain('https://open.test/closed')
+        ->and(BuildHtmlCacheUrlRowsAction::run('uncached', 100)->pluck('url')->all())
+        ->toContain('/open')->not->toContain('/closed');
+
+    Page::query()->whereKey($closed->pageable_id)->update(['visible_from' => now()->subDay(), 'visible_until' => null]);
+
+    expect(BuildHtmlCacheDashboardStatsAction::run()->pageUrls)->toBeGreaterThan($counted);
+})->with([
+    'its date has not come' => [1, null],
+    'its time is up' => [-2, -1],
+]);
 
 it('renders a seeded uncached page with its blocking reason and excludes a cached page', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'rendered.test', 'path' => null]);
@@ -460,3 +487,77 @@ it('registers the translated developer page and declares it in the package manif
         ->toContain(UncachedPagesPage::class)
         ->and(UncachedPagesPage::getNavigationLabel())->toBe('Uncached public pages');
 });
+
+it('shows fifty pages at a time, the slowest first, and says how many there are', function (): void {
+    // Catches: one endless table for a large site whose stored pages were just cleared.
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'many.test', 'path' => null]);
+    foreach (range(1, 53) as $number) {
+        uncachedPageUrl($domain, sprintf('/page-%02d', $number));
+    }
+
+    $slowest = PageUrl::query()->where('url', '/page-53')->firstOrFail()->setRelation('siteDomain', $domain);
+    resolve(HtmlCacheRequestObservationStore::class)
+        ->record(HtmlCacheRequestObservationStore::pageUrlHash($slowest), (int) $domain->site_id, (int) $domain->language_id, 900.0, 1);
+
+    $first = BuildUncachedPagesAction::run();
+    $second = BuildUncachedPagesAction::run(2);
+    $shown = collect(range(1, (int) ceil($first->total / 50)))->flatMap(static fn (int $page): array => BuildUncachedPagesAction::run($page)->pages)->map(static fn (UncachedPageData $row): string => $row->url);
+
+    expect($first->pages)->toHaveCount(50)
+        ->and($first->pages[0]->url)->toBe('https://many.test/page-53')
+        ->and($first->total)->toBe($shown->count())
+        ->and($shown->unique()->count())->toBe($shown->count())
+        ->and($shown->filter(static fn (string $url): bool => str_starts_with($url, 'https://many.test/page-')))->toHaveCount(53);
+
+    Livewire::test(UncachedPagesPage::class)
+        ->assertSee('https://many.test/page-53')
+        ->assertSee(trans_choice('capell-html-cache::admin.uncached_total', $first->total, ['count' => $first->total]))
+        ->assertDontSee($second->pages[0]->url)
+        ->call('gotoPage', 2)
+        ->assertSee($second->pages[0]->url)
+        ->assertDontSee('https://many.test/page-53');
+});
+
+it('asks the database no more for twice as many pages', function (): void {
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'questions.test', 'path' => null]);
+    $questions = static function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        BuildUncachedPagesAction::run();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+
+    foreach (range(1, 10) as $number) {
+        uncachedPageUrl($domain, '/page-' . $number);
+    }
+
+    $questions();
+    $forTen = $questions();
+
+    foreach (range(11, 20) as $number) {
+        uncachedPageUrl($domain, '/page-' . $number);
+    }
+
+    expect($questions())->toBe($forTen);
+});
+
+it('says in plain words why a page has no stored copy, in the language of the admin', function (string $locale): void {
+    $codes = [
+        ...array_map(static fn (HtmlCacheEligibilityReason $reason): string => $reason->value, HtmlCacheEligibilityReason::cases()),
+        'cache_entry_missing', 'cache_entry_expired', 'cache_entry_empty', 'unsafe_request_path', 'cache_inspection_failed', 'no_recorded_attempt', 'cache_path_mismatch',
+    ];
+    app()->setLocale($locale);
+    $html = view('capell-html-cache::filament.pages.partials.uncached-pages-table', ['overview' => new UncachedPagesData([
+        new UncachedPageData(1, 'https://words.test/', 'Site', $codes, null, null, '2026-01-02T12:00:00+00:00', 0, cacheIssues: ['cache_entry_missing']),
+    ])])->render();
+
+    expect($html)->not->toContain('capell-html-cache::')->toContain('cache_entry_missing');
+
+    foreach ($codes as $code) {
+        $sentence = __('capell-html-cache::uncached.' . $code, [], $locale);
+        expect($sentence)->toBeString()->not->toBe('capell-html-cache::uncached.' . $code)
+            ->and($html)->toContain(e(is_string($sentence) ? $sentence : ''));
+    }
+})->with(['en', 'de']);

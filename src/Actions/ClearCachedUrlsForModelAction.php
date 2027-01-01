@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\HtmlCache\Exceptions\StoredPagesClearOverdueException;
 use Capell\HtmlCache\Models\CachedModelUrl;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsJob;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * @method static int run(Model|string $model, int|string|null $modelKey = null, bool $refresh = false)
+ * @method static int run(Model|string $model, int|string|null $modelKey = null, bool $refresh = false, ?CarbonImmutable $deadline = null)
  */
 final class ClearCachedUrlsForModelAction
 {
@@ -21,7 +23,8 @@ final class ClearCachedUrlsForModelAction
 
     public bool $jobDeleteWhenMissingModels = true;
 
-    public function handle(Model|string $model, int|string|null $modelKey = null, bool $refresh = false): int
+    /** @param  CarbonImmutable|null  $deadline  gives up with a StoredPagesClearOverdueException once this has passed */
+    public function handle(Model|string $model, int|string|null $modelKey = null, bool $refresh = false, ?CarbonImmutable $deadline = null): int
     {
         $urls = ResolveCachedUrlsForModelAction::run($model, $modelKey);
         [$morphClass, $key] = $this->modelIdentifier($model, $modelKey);
@@ -29,6 +32,8 @@ final class ClearCachedUrlsForModelAction
         $cleared = 0;
 
         foreach ($urls as $url) {
+            throw_if($deadline?->isPast() ?? false, StoredPagesClearOverdueException::class);
+
             // Keep tracked ownership when the URL now resolves to another site's domain.
             $cachedUrl = CachedModelUrl::query()
                 ->where('cacheable_type', $morphClass)

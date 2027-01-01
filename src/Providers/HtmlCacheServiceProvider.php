@@ -11,7 +11,7 @@ use Capell\Admin\Contracts\DashboardSettingsContributor;
 use Capell\Admin\Contracts\Diagnostics\SiteHealthReportExtender;
 use Capell\Admin\Contracts\Diagnostics\SiteHealthWidget;
 use Capell\Admin\Contracts\EditorImpact\EditorImpactConsequencePlanner;
-use Capell\Admin\Contracts\Extenders\PageResourceWidgetExtender;
+use Capell\Admin\Contracts\Extenders\ListTileExtender;
 use Capell\Admin\Contracts\Extenders\PageTableExtender;
 use Capell\Admin\Contracts\Extenders\SiteHeaderActionExtender;
 use Capell\Admin\Enums\DashboardEnum;
@@ -24,7 +24,6 @@ use Capell\Core\Events\FrontendSurrogateKeysInvalidated;
 use Capell\Core\Events\PackageInstalled;
 use Capell\Core\Events\PackageUninstalled;
 use Capell\Core\Events\SiteSpecPrivacyRepaired;
-use Capell\Core\Exceptions\UrlMissingSiteDomainException;
 use Capell\Core\Facades\CapellCore;
 use Capell\Core\Models\CapellExtension;
 use Capell\Core\Models\Page;
@@ -43,8 +42,6 @@ use Capell\Frontend\Contracts\StaticMaintenancePageStore;
 use Capell\Frontend\Support\Routing\FrontendRouteMiddlewareRegistry;
 use Capell\HtmlCache\Actions\AssertHtmlCacheInvalidationTopologyAction;
 use Capell\HtmlCache\Actions\ClearAllHtmlCacheAction;
-use Capell\HtmlCache\Actions\ClearCachedUrlAction;
-use Capell\HtmlCache\Actions\ClearCachedUrlsForSurrogateKeysAction;
 use Capell\HtmlCache\Actions\DeliverPrivateRoutePurgesAction;
 use Capell\HtmlCache\Actions\EnsureHtmlCachePermissionsAction;
 use Capell\HtmlCache\Actions\ExpireOverdueStaleCachedUrlsAction;
@@ -55,7 +52,6 @@ use Capell\HtmlCache\Actions\PruneHtmlCacheLockFilesAction;
 use Capell\HtmlCache\Actions\PruneHtmlCacheMetadataAction;
 use Capell\HtmlCache\Actions\RemoveStoredCopiesAction;
 use Capell\HtmlCache\Actions\WithdrawCachedHtmlForOpenedAccessAreasAction;
-use Capell\HtmlCache\Actions\WithdrawCachedUrlsForModelAction;
 use Capell\HtmlCache\Bridges\HtmlCacheAdminBridge;
 use Capell\HtmlCache\Bridges\SiteDiscovery\HtmlCacheGeneratedOutputCoverageSource;
 use Capell\HtmlCache\Console\Commands\ClearHtmlCacheCommand;
@@ -90,7 +86,7 @@ use Capell\HtmlCache\Support\Admin\HtmlCacheSiteHealthReportExtender;
 use Capell\HtmlCache\Support\Admin\HtmlCacheSiteHealthWidget;
 use Capell\HtmlCache\Support\Admin\HtmlCacheStaticSiteGenerationDispatcher;
 use Capell\HtmlCache\Support\Admin\MaintenanceAdminTool;
-use Capell\HtmlCache\Support\Admin\PageCachePageResourceWidgetExtender;
+use Capell\HtmlCache\Support\Admin\PagesAwaitingCacheTile;
 use Capell\HtmlCache\Support\Cache\AnonymousSessionPages;
 use Capell\HtmlCache\Support\Cache\HtmlCacheFilesystem;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
@@ -98,11 +94,13 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
 use Capell\HtmlCache\Support\Cache\HtmlCacheWatchedModels;
 use Capell\HtmlCache\Support\Cache\HtmlFrontendOutputCacheInvalidator;
+use Capell\HtmlCache\Support\Cache\OutdatedStoredPages;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Support\Cache\Purgers\CloudflareCachePurger;
 use Capell\HtmlCache\Support\Cache\Purgers\HttpSurrogateKeyCachePurger;
 use Capell\HtmlCache\Support\Cache\Purgers\NullCachePurger;
 use Capell\HtmlCache\Support\Cache\RefreshWorkerHeartbeat;
+use Capell\HtmlCache\Support\Cache\UnwritableFolder;
 use Capell\HtmlCache\Support\Cache\UserSetDuringRequest;
 use Capell\HtmlCache\Support\Error\HtmlCacheStaticErrorPageStore;
 use Capell\HtmlCache\Support\Extensions\ExtensionCacheSafetyResolver;
@@ -168,7 +166,8 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             ->hasMigration('2026_07_18_000001_create_html_cache_generation_runs_table')
             ->hasMigration('2026_10_12_000001_create_html_cache_request_observations_table')
             ->hasMigration('2026_11_02_000001_create_html_cache_model_withdrawals_table')
-            ->hasMigration('2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table');
+            ->hasMigration('2026_11_02_000002_create_html_cache_dependency_tracking_epochs_table')
+            ->hasMigration('2026_12_30_000010_index_the_columns_html_cache_looks_up');
     }
 
     #[Override]
@@ -185,6 +184,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         $this->app->singleton(HtmlCachePathResolver::class);
         $this->app->singleton(HtmlCacheStore::class);
         $this->app->singleton(HtmlCacheHitBuffer::class);
+        $this->app->scoped(OutdatedStoredPages::class);
         $this->app->singleton(CachePurger::class, function (): CachePurger {
             return match (config('capell-html-cache.purge.driver')) {
                 'cloudflare' => $this->app->make(CloudflareCachePurger::class),
@@ -193,6 +193,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             };
         });
         $this->app->singleton(ActiveAccessGateAreaResolver::class);
+        $this->app->scoped(UnwritableFolder::class);
         $this->app->singleton(ExtensionCacheSafetyResolver::class);
         $this->app->singleton(StaticSiteExtensionRegistry::class);
         $this->app->singleton(StaticSiteRequestObserver::class);
@@ -224,11 +225,14 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             HtmlCacheFilesystem::assertContainedPath($cachePath, $store->root());
 
             if (config('capell-html-cache.enabled', false) && ! is_dir($cachePath)) {
-                if (! @mkdir($cachePath, 0775, true) && ! is_dir($cachePath)) {
-                    throw new RuntimeException(sprintf('Unable to create HTML cache directory [%s].', $cachePath));
+                $isMade = @mkdir($cachePath, 0775, true) || is_dir($cachePath);
+
+                if (! $isMade) {
+                    // Every page visit comes through here. The visitor still gets the page; only storing it is left out.
+                    UnwritableFolder::report(new RuntimeException(sprintf('Unable to create HTML cache directory [%s].', $cachePath)));
                 }
 
-                if (! @chmod($cachePath, 0775)) {
+                if ($isMade && ! @chmod($cachePath, 0775)) {
                     throw new RuntimeException(sprintf('Unable to make HTML cache directory writable by the deployment group [%s].', $cachePath));
                 }
             }
@@ -502,7 +506,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         $this->app->bind(MaintenanceSiteHeaderActionExtender::class);
 
         $this->app->tag(PageCachePageTableExtender::class, PageTableExtender::TAG);
-        $this->app->tag(PageCachePageResourceWidgetExtender::class, PageResourceWidgetExtender::TAG);
+        $this->app->tag(PagesAwaitingCacheTile::class, ListTileExtender::TAG);
         $this->app->tag(HtmlCacheAdminCacheCleaner::class, AdminCacheCleaner::TAG);
         $this->app->tag(HtmlCacheSiteHealthReportExtender::class, SiteHealthReportExtender::TAG);
         $this->app->tag(HtmlCacheSiteHealthWidget::class, SiteHealthWidget::TAG);
@@ -546,7 +550,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
 
         foreach ($broadRouteModelClasses as $modelClass) {
             $modelClass::created(function (Model $model): mixed {
-                $this->dispatchClearAllHtmlCache();
+                $this->clearAllHtmlCache($model);
 
                 return null;
             });
@@ -554,7 +558,7 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
                 // A restored page serves again at URLs whose cached 404 page
                 // the model-recorded URL clear cannot reach, so it adds
                 // content exactly as a created page does.
-                $this->dispatchClearAllHtmlCache();
+                $this->clearAllHtmlCache();
 
                 return null;
             });
@@ -570,19 +574,19 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
                 $modelKey = $model->getKey();
 
                 if (! is_numeric($modelKey)) {
-                    $this->dispatchClearAllHtmlCacheImmediately();
+                    $this->clearAllHtmlCacheNow();
 
                     return null;
                 }
 
-                WithdrawCachedUrlsForModelAction::dispatch($model->getMorphClass(), (int) $modelKey)->afterCommit();
+                resolve(OutdatedStoredPages::class)->withdrawModel($model->getMorphClass(), (int) $modelKey);
 
                 return null;
             });
         }
 
         PageUrl::created(function (PageUrl $pageUrl): mixed {
-            $this->dispatchClearPageUrlCache($pageUrl);
+            $this->clearPageUrlCache($pageUrl, beingSaved: $pageUrl);
 
             return null;
         });
@@ -591,21 +595,22 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
                 return null;
             }
 
-            $this->dispatchClearPageUrlCache($pageUrl, withdrawal: $pageUrl->wasChanged(['status', 'type', 'url', 'target_url', 'status_code']));
+            $this->clearPageUrlCache($pageUrl, withdrawal: $pageUrl->wasChanged(['status', 'type', 'url', 'target_url', 'status_code']), beingSaved: $pageUrl);
 
             if ($pageUrl->wasChanged(['url', 'site_id', 'language_id'])) {
                 // The previous address no longer serves this content; its
                 // origin copy must go too, not only the new address.
-                $this->dispatchClearPageUrlCache(
+                $this->clearPageUrlCache(
                     (new PageUrl)->newFromBuilder($pageUrl->getRawOriginal()),
                     withdrawal: true,
+                    beingSaved: $pageUrl,
                 );
             }
 
             return null;
         });
         PageUrl::deleted(function (PageUrl $pageUrl): mixed {
-            $this->dispatchClearPageUrlCache($pageUrl, withdrawal: true);
+            $this->clearPageUrlCache($pageUrl, withdrawal: true);
 
             return null;
         });
@@ -616,17 +621,17 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
             }
 
             if ($siteDomain->wasChanged(['scheme', 'domain', 'path', 'site_id', 'language_id'])) {
-                $this->dispatchClearAllHtmlCacheImmediately();
+                resolve(OutdatedStoredPages::class)->clearAll($siteDomain);
 
                 return null;
             }
 
-            $this->dispatchClearAllHtmlCache($this->originalSiteDomainAttributes($siteDomain));
+            $this->clearAllHtmlCache($siteDomain, $this->originalSiteDomainAttributes($siteDomain));
 
             return null;
         });
         SiteDomain::deleted(function (SiteDomain $siteDomain): mixed {
-            $this->dispatchClearAllHtmlCacheImmediately();
+            $this->clearAllHtmlCacheNow();
 
             return null;
         });
@@ -635,16 +640,25 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
         Event::listen('eloquent.created: *', [HtmlCacheModelInvalidationObserver::class, 'createdFromEvent']);
         Event::listen('eloquent.updated: *', [HtmlCacheModelInvalidationObserver::class, 'updatedFromEvent']);
         Event::listen('eloquent.deleted: *', [HtmlCacheModelInvalidationObserver::class, 'deletedFromEvent']);
+        // The last thing a save tells: by now every listener has forgotten what it kept of the record.
+        Event::listen('eloquent.saved: *', static function (string $event, array $payload): void {
+            if (($payload[0] ?? null) instanceof Model) {
+                resolve(OutdatedStoredPages::class)->saveIsOver($payload[0]);
+            }
+        });
         Event::listen(FrontendSurrogateKeysInvalidated::class, function (FrontendSurrogateKeysInvalidated $event): void {
+            // The scheduled sweep comes back to a page whose time is up only when it hears that clearing failed.
+            $failLoudly = $this->app->runningInConsole();
+
             // A model leaving public view (a page whose scheduled expiry passed) withdraws
             // only the URLs that render it; its site key would clear every page on the site.
             if ($event->withdrawal instanceof PublicModelWithdrawalData) {
-                WithdrawCachedUrlsForModelAction::dispatch($event->withdrawal->morphClass, $event->withdrawal->modelKey)->afterCommit();
+                resolve(OutdatedStoredPages::class)->withdrawModel($event->withdrawal->morphClass, $event->withdrawal->modelKey, $failLoudly);
 
                 return;
             }
 
-            $this->dispatchClearSurrogateKeyCache($event->surrogateKeys);
+            $this->clearSurrogateKeyCache($event->surrogateKeys, $failLoudly);
         });
 
         return $this;
@@ -661,63 +675,87 @@ final class HtmlCacheServiceProvider extends AbstractPackageServiceProvider
     /**
      * @param  array<string, mixed>|null  $cachePathSiteDomainAttributes
      */
-    private function dispatchClearAllHtmlCache(?array $cachePathSiteDomainAttributes = null): void
+    private function clearAllHtmlCache(?Model $beingSaved = null, ?array $cachePathSiteDomainAttributes = null): void
     {
         if ($this->usesScheduledInvalidation()) {
-            MarkAllCachedUrlsStaleAction::dispatch('all_changed', $cachePathSiteDomainAttributes)->afterCommit();
+            resolve(OutdatedStoredPages::class)->note('all', static fn (): int => MarkAllCachedUrlsStaleAction::run('all_changed', $cachePathSiteDomainAttributes));
 
             return;
         }
 
-        ClearAllHtmlCacheAction::dispatch()->afterCommit();
+        resolve(OutdatedStoredPages::class)->clearAll($beingSaved);
     }
 
-    private function dispatchClearAllHtmlCacheImmediately(): void
+    private function clearAllHtmlCacheNow(): void
     {
-        ClearAllHtmlCacheAction::dispatch()->afterCommit();
+        resolve(OutdatedStoredPages::class)->clearAll();
     }
 
     /**
      * Creating a URL only adds content, so scheduled mode may stale-mark it.
      * Deleting, disabling or redirecting a URL withdraws it: the origin copy
      * must be removed and in-flight renders fenced, never left to the sweep.
+     *
+     * @param  PageUrl|null  $beingSaved  the record whose save asks for this, while its listeners are still being told
      */
-    private function dispatchClearPageUrlCache(PageUrl $pageUrl, bool $withdrawal = false): void
+    private function clearPageUrlCache(PageUrl $pageUrl, bool $withdrawal = false, ?PageUrl $beingSaved = null): void
     {
-        $url = $this->pageUrlFullUrl($pageUrl);
+        $outdated = resolve(OutdatedStoredPages::class);
 
-        if ($url === null) {
-            return;
+        if ($withdrawal) {
+            // Every stored page that read this address: its copies under another language, and pages that link to it.
+            $outdated->clearModel($pageUrl->getMorphClass(), $pageUrl->id, $beingSaved);
         }
 
-        if (! $withdrawal && $this->usesScheduledInvalidation()) {
-            MarkCachedUrlStaleAction::dispatch($url, 'page_url_changed')->afterCommit();
+        foreach ($this->addressesOf($pageUrl) as $url) {
+            if (! $withdrawal && $this->usesScheduledInvalidation()) {
+                $outdated->note('url:' . $url, static fn (): int => MarkCachedUrlStaleAction::run($url, 'page_url_changed'));
 
-            return;
+                continue;
+            }
+
+            $outdated->clearUrl($url, $beingSaved);
         }
-
-        ClearCachedUrlAction::dispatch($url)->afterCommit();
     }
 
     /**
      * @param  array<int, string>  $surrogateKeys
      */
-    private function dispatchClearSurrogateKeyCache(array $surrogateKeys): void
+    private function clearSurrogateKeyCache(array $surrogateKeys, bool $failLoudly = false): void
     {
         if ($surrogateKeys === []) {
             return;
         }
 
-        ClearCachedUrlsForSurrogateKeysAction::queue($surrogateKeys);
+        resolve(OutdatedStoredPages::class)->clearSurrogateKeys($surrogateKeys, $failLoudly);
     }
 
-    private function pageUrlFullUrl(PageUrl $pageUrl): ?string
+    /**
+     * Where visitors can open a page URL. A site can have several domains for one language, and a domain that is not
+     * tied to http or https keeps a stored copy for each.
+     *
+     * @return list<string>
+     */
+    private function addressesOf(PageUrl $pageUrl): array
     {
-        try {
-            return $pageUrl->fullUrl();
-        } catch (UrlMissingSiteDomainException) {
-            return null;
+        $addresses = [];
+        $siteDomains = SiteDomain::query()
+            ->where('site_id', $pageUrl->site_id)
+            ->where('language_id', $pageUrl->language_id)
+            ->get();
+
+        foreach ($siteDomains as $siteDomain) {
+            $address = (clone $pageUrl)->setRelation('siteDomain', $siteDomain)->fullUrl();
+            $addresses[] = $address;
+
+            if (($siteDomain->getAttributes()['scheme'] ?? null) === null) {
+                $addresses[] = str_starts_with($address, 'https://')
+                    ? 'http://' . substr($address, strlen('https://'))
+                    : 'https://' . substr($address, strlen('http://'));
+            }
         }
+
+        return array_values(array_unique($addresses));
     }
 
     private function registerCommands(): self

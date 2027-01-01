@@ -277,7 +277,24 @@ return [
         'paths' => [],
         'cookies' => [],
         'headers' => [],
-        'ignored_query_parameters' => [],
+        // The number an advert, a letter or a social network puts on each click. Every click has another one, so
+        // without this each visit from an advert has the page drawn anew. The names are taken out of the request
+        // before the page is made: code of this application that reads one needs its address under
+        // ignored_query_parameter_except_paths, or the name taken off this list. utm_ names are not on it, because
+        // Campaign Studio and Insights read them.
+        'ignored_query_parameters' => [
+            'fbclid',
+            'gclid',
+            'gbraid',
+            'wbraid',
+            'dclid',
+            'msclkid',
+            'ttclid',
+            'twclid',
+            'li_fat_id',
+            'mc_cid',
+            'mc_eid',
+        ],
         'ignored_query_parameter_except_paths' => [],
     ],
     'access_gate' => [

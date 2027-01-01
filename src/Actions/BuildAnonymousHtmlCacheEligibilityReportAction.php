@@ -10,13 +10,13 @@ use Illuminate\Http\Request;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
 
-/** @method static HtmlCacheEligibilityReportData run(Request $request, ?PageUrl $pageUrl = null, bool $inspectCacheState = true) */
+/** @method static HtmlCacheEligibilityReportData run(Request $request, ?PageUrl $pageUrl = null, bool $inspectCacheState = true, bool $readMetrics = true) */
 final class BuildAnonymousHtmlCacheEligibilityReportAction
 {
     use AsFake;
     use AsObject;
 
-    public function handle(Request $request, ?PageUrl $pageUrl = null, bool $inspectCacheState = true): HtmlCacheEligibilityReportData
+    public function handle(Request $request, ?PageUrl $pageUrl = null, bool $inspectCacheState = true, bool $readMetrics = true): HtmlCacheEligibilityReportData
     {
         $previousRequest = request();
         app()->instance('request', $request);
@@ -26,7 +26,7 @@ final class BuildAnonymousHtmlCacheEligibilityReportAction
             // Set the anonymous resolver afterwards so admin inspections stay public.
             $request->setUserResolver(static fn (): null => null);
 
-            return BuildHtmlCacheEligibilityReportAction::run($request, pageUrl: $pageUrl, inspectCacheState: $inspectCacheState);
+            return BuildHtmlCacheEligibilityReportAction::run($request, pageUrl: $pageUrl, inspectCacheState: $inspectCacheState, readMetrics: $readMetrics);
         } finally {
             app()->instance('request', $previousRequest);
         }

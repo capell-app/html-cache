@@ -64,6 +64,19 @@ final class CachedModelUrl extends Model
         'last_hit_at',
     ];
 
+    /**
+     * Pages are noted here while others are cleared. When MySQL ends one of two such writes to let the other through,
+     * this one is tried again, so that the clear it belongs to finishes.
+     *
+     * @param  Builder<self>  $rows
+     */
+    public static function forgetRows(Builder $rows): int
+    {
+        $deleted = $rows->getModel()->getConnection()->transaction(static fn (): mixed => $rows->clone()->delete(), attempts: 5);
+
+        return is_int($deleted) ? $deleted : 0;
+    }
+
     public static function hashUrl(string $url): string
     {
         return hash('sha256', $url);

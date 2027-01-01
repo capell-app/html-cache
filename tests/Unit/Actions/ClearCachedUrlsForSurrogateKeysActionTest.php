@@ -13,8 +13,6 @@ use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
 use Capell\HtmlCache\Support\Cache\PageCache;
 use Capell\HtmlCache\Tests\HtmlCacheTestCase;
-use Illuminate\Bus\UniqueLock;
-use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
@@ -197,6 +195,7 @@ it('clears unindexed standard pages and sidecars while preserving neighbouring s
         $disk->put('https.shared-standard.test/' . $file, 'old theme');
         $disk->put('https.shared-standard.test/' . $file . PageCache::FRAGMENT_METADATA_EXTENSION, '{}');
     }
+
     $disk->put('https.shared-standard.test/neighbour/page.html', 'neighbour');
     $disk->put('https.shared-standard.test/neighbour.html', 'neighbour homepage');
     $disk->put('https.unrelated.test/page.html', 'unrelated');
@@ -235,6 +234,7 @@ it('clears an unindexed mounted homepage with its variants and sidecars', functi
         $disk->put($stem . $suffix, 'old theme');
         $disk->put($stem . $suffix . PageCache::FRAGMENT_METADATA_EXTENSION, '{}');
     }
+
     $disk->put('https.mounted-home.test/pc__index__pc.html', 'root homepage');
     $disk->put($stem . '-other.html', 'sibling');
 
@@ -259,9 +259,11 @@ it('preserves unindexed neighbouring mounts whose names resemble cache suffixes'
         $preserved[$stem . $suffix] = 'neighbour theme ' . $suffix;
         $preserved[$stem . $suffix . PageCache::FRAGMENT_METADATA_EXTENSION] = '{}';
     }
+
     foreach ($preserved as $file => $contents) {
         $disk->put($file, $contents);
     }
+
     $disk->put('https.suffix-neighbour.test/pc__index__pc.html', 'selected theme');
 
     expect(CachedModelUrl::query()->count())->toBe(0)
@@ -432,34 +434,31 @@ it('clears the other addresses when one of them fails, and still reports the fai
     Storage::disk('page_cache')->assertMissing($files);
 });
 
-it('queues one clear for each site while it waits, and another once it has started', function (): void {
+it('clears the pages of a change at once, and leaves no job behind', function (): void {
     Storage::fake('page_cache');
     Queue::fake();
-    $keys = static fn (): array => array_map(static fn (UniqueJobDecorator $job): array => $job->getParameters()[0], queuedJobsForClearTest());
+    [$siteDomain, , , $sitePath] = cachedPageForSurrogateKeyTest('/about', 'whole-site.test');
+    [, $page, , $pagePath] = cachedPageForSurrogateKeyTest('/about', 'one-page.test');
+    [, , , $otherPath] = cachedPageForSurrogateKeyTest('/about', 'unchanged.test');
 
-    event(new FrontendSurrogateKeysInvalidated(['site-1']));
-    event(new FrontendSurrogateKeysInvalidated(['site-1', 'site-2', 'page-7']));
-    event(new FrontendSurrogateKeysInvalidated(['site-2']));
+    event(new FrontendSurrogateKeysInvalidated(['site-' . $siteDomain->site_id, 'page-' . $page->id]));
 
-    expect($keys())->toBe([['site-1'], ['page-7'], ['site-2']]);
-
-    queuedJobsForClearTest()[0]->handle();
-    event(new FrontendSurrogateKeysInvalidated(['site-1']));
-
-    expect($keys())->toBe([['site-1'], ['page-7'], ['site-2'], ['site-1']]);
+    Storage::disk('page_cache')->assertMissing([$sitePath, $pagePath]);
+    Storage::disk('page_cache')->assertExists($otherPath);
+    expect(queuedJobsForClearTest())->toBe([]);
 });
 
-it('does not join a waiting clear before its own change is saved', function (): void {
+it('keeps the page until the change is saved, and not longer', function (): void {
     Storage::fake('page_cache');
     Queue::fake();
+    [$siteDomain, , , $path] = cachedPageForSurrogateKeyTest('/about');
 
-    DB::transaction(static function (): void {
-        event(new FrontendSurrogateKeysInvalidated(['site-1']));
+    DB::transaction(static function () use ($siteDomain, $path): void {
+        event(new FrontendSurrogateKeysInvalidated(['site-' . $siteDomain->site_id]));
 
-        expect(queuedJobsForClearTest())->toBe([])
-            ->and(new UniqueLock(resolve(Repository::class))->acquire(ClearCachedUrlsForSurrogateKeysAction::makeJob(['site-1'])))->toBeTrue();
-        new UniqueLock(resolve(Repository::class))->release(ClearCachedUrlsForSurrogateKeysAction::makeJob(['site-1']));
+        Storage::disk('page_cache')->assertExists($path);
     });
 
-    expect(queuedJobsForClearTest())->toHaveCount(1);
+    Storage::disk('page_cache')->assertMissing($path);
+    expect(queuedJobsForClearTest())->toBe([]);
 });

@@ -41,7 +41,7 @@ final class CachedModelUrlsTable
                     ->description(fn (CachedModelUrl $record): string => $record->path),
                 TextColumn::make('url')
                     ->label(__('capell-html-cache::admin.url'))
-                    ->searchable(query: self::applyUrlHashSearch(...))
+                    ->searchable(query: self::applyAddressSearch(...))
                     ->copyable()
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('cacheable_type')
@@ -132,9 +132,12 @@ final class CachedModelUrlsTable
      * @param  Builder<Model>  $query
      * @return Builder<Model>
      */
-    private static function applyUrlHashSearch(Builder $query, string $search): Builder
+    private static function applyAddressSearch(Builder $query, string $search): Builder
     {
-        return $query->where('url_hash', CachedModelUrl::hashUrl($search));
+        // A whole address pasted from the browser, or the part of it that somebody remembers.
+        return $query
+            ->where('url_hash', CachedModelUrl::hashUrl($search))
+            ->orWhereLike('path', '%' . $search . '%');
     }
 
     /**

@@ -12,7 +12,6 @@ use Capell\Frontend\Data\RenderHookFragmentCacheData;
 use Capell\Frontend\Enums\RenderHookLocation;
 use Capell\Frontend\Support\Render\RenderHookFragmentRegistry;
 use Capell\Frontend\Support\Render\RenderHookRegistry;
-use Capell\FrontendAuthoring\Actions\ClearAffectedCachedUrlsAction;
 use Capell\HtmlCache\Actions\ClaimStaleCachedUrlAction;
 use Capell\HtmlCache\Actions\ClearCachedPageUrlsAction;
 use Capell\HtmlCache\Actions\ClearCachedUrlAction;
@@ -24,10 +23,12 @@ use Capell\HtmlCache\Actions\MarkCachedUrlsForModelStaleAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlsForSiteStaleAction;
 use Capell\HtmlCache\Actions\MarkCachedUrlStaleAction;
 use Capell\HtmlCache\Actions\ProcessStaleHtmlCacheAction;
+use Capell\HtmlCache\Actions\PruneHtmlCacheMetadataAction;
 use Capell\HtmlCache\Actions\PurgeEdgeCacheAction;
 use Capell\HtmlCache\Actions\RefreshCachedUrlAtomicallyAction;
 use Capell\HtmlCache\Actions\ResolveCachedUrlsForModelAction;
 use Capell\HtmlCache\Actions\RetireCachedUrlAction;
+use Capell\HtmlCache\Enums\HtmlCacheEligibilityReason;
 use Capell\HtmlCache\Exceptions\StaleCachedUrlNotApplicableException;
 use Capell\HtmlCache\Health\HtmlCacheHealthCheck;
 use Capell\HtmlCache\Http\Middleware\HtmlCacheMiddleware;
@@ -49,7 +50,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
-require_once dirname(__DIR__) . '/Support/CachedModelUrlsTestSupport.php';
+require_once __DIR__ . '/../Support/CachedModelUrlsTestSupport.php';
 
 uses(HtmlCacheTestCase::class);
 
@@ -82,8 +83,10 @@ function invalidationMatrixFiles(): array
         if (! is_string($contents)) {
             throw new RuntimeException('Unable to read a matrix cache artefact: ' . $file);
         }
+
         $files[$file] = $contents;
     }
+
     ksort($files);
 
     return $files;
@@ -103,6 +106,7 @@ function invalidationMatrixRequest(string $url, ?string $fragment): Request
     if ($fragment !== null) {
         $request->headers->set(StatelessPaginationRequest::FRAGMENT_HEADER, $fragment);
     }
+
     app()->instance('request', $request);
 
     return $request;
@@ -138,6 +142,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
     $supported = $paths->hasSafeKey($targetUrl);
     $targetPathRequest = Request::create($targetUrl);
     $targetPathRequest->query->replace([]);
+
     $targetBase = $paths->pathForRequestUrl($targetPathRequest, $domain);
 
     foreach ([$domain, $neighbour] as $owner) {
@@ -163,6 +168,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
                 if ($selectedVariant) {
                     $targetRequests[] = $request;
                 }
+
                 if (! $paths->hasSafeKey($request)) {
                     // Unsupported requests must never read or delete a historical
                     // artefact merely because their query cannot produce a suffix.
@@ -172,6 +178,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
                         resolve(HtmlCachePublicationGuard::class)->capture($request);
                         expect(resolve(PageCache::class)->cache($request, response('old:' . $url . ':' . ($seedFragment ?? 'full') . ':' . $status, $status, ['Content-Type' => 'text/html'])))->toBeTrue();
                     }
+
                     $files = [
                         $paths->pathForRequestUrl($request, $owner),
                         $paths->pathForRequestUrl($request, $owner, error: true),
@@ -192,9 +199,11 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
                                 limit: 1,
                             ) ?? throw new RuntimeException('Unable to build an independently keyed fragment fixture.');
                         }
+
                         $files = [...$files, ...$attributableFragmentFiles];
                     }
                 }
+
                 foreach (array_unique($files) as $file) {
                     $ownerKey = $url . ':' . ($seedFragment ?? 'full');
                     expect($seedOwners[$file] ?? $ownerKey)->toBe($ownerKey, 'Distinct URL/fragment owners must never share a stored key: ' . $file);
@@ -204,6 +213,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
                         Storage::disk('page_cache')->put($file, $body);
                         Storage::disk('page_cache')->put($file . PageCache::FRAGMENT_METADATA_EXTENSION, json_encode(new RenderHookFragmentCacheData($body, [])->metadata(), JSON_THROW_ON_ERROR));
                     }
+
                     $pagePathRequest = Request::create($url);
                     $pagePathRequest->query->replace([]);
                     // Opaque legacy hashes cannot distinguish fragments from untracked
@@ -220,6 +230,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
             }
         }
     }
+
     assert($target instanceof CachedModelUrl);
     if ($seededInventory === null) {
         // Every test case renders its first scenario for real and proves the
@@ -229,12 +240,14 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
         if ($previous !== null) {
             expect($rendered)->toBe($previous);
         }
+
         invalidationMatrixSeededInventory($rendered);
     } else {
         foreach ($seededInventory as $file => $contents) {
             Storage::disk('page_cache')->put($file, $contents);
         }
     }
+
     $beforeFiles = invalidationMatrixFiles();
     expect($beforeFiles)->toHaveCount(332);
     $beforeRows = invalidationMatrixRows();
@@ -243,6 +256,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
     if ($supported) {
         unset($expectedRows[$target->id]);
     }
+
     $request = invalidationMatrixRequest($targetUrl, $urlEntry ? null : $fragment);
     $cache = resolve(PageCache::class);
     $private = static fn (): Response => response('fresh private output', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'private']);
@@ -257,6 +271,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
         } else {
             expect(MarkCachedUrlStaleAction::run($target))->toBe($supported ? 1 : 0);
         }
+
         $markedUrls = StaleCachedUrl::query()->orderBy('url')->pluck('url')->all();
         $expectedMarkedUrls = [];
         foreach ($beforeRows as $row) {
@@ -264,6 +279,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
             if (! is_string($storedUrl)) {
                 throw new RuntimeException('A matrix cache tracking row must contain a string URL.');
             }
+
             if ($paths->hasSafeKey($storedUrl) && match ($entry) {
                 'all mark-stale' => true,
                 'site mark-stale' => $row['site_id'] === $domain->site_id,
@@ -272,6 +288,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
                 $expectedMarkedUrls[] = $storedUrl;
             }
         }
+
         sort($expectedMarkedUrls);
         expect($markedUrls)->toBe($expectedMarkedUrls)
             ->and(invalidationMatrixFiles())->toBe($beforeFiles)
@@ -285,6 +302,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
             } else {
                 expect(ProcessStaleHtmlCacheAction::run(1)->notApplicable)->toBe(1);
             }
+
             expect(StaleCachedUrl::query()->where('url', $targetUrl)->firstOrFail()->status)->toBe(StaleCachedUrl::STATUS_NOT_APPLICABLE)
                 ->and(StaleCachedUrl::query()->where('url', '!=', $targetUrl)->get()->map->getRawOriginal()->all())->toBe($otherClaims);
         }
@@ -298,11 +316,9 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
         app()->instance(StaticSiteExtensionRegistry::class, $registry);
         new StaticSiteGenerator($domain->site)->process();
     } elseif ($entry === 'retirement') {
-        expect(retireDeclaredHtmlCacheOriginResponse($request, $private()) !== null)->toBe($supported);
+        expect(retireDeclaredHtmlCacheOriginResponse($request, $private()) instanceof HtmlCacheEligibilityReason)->toBe($supported);
     } elseif ($entry === 'string clear' || $entry === 'row clear') {
         expect(ClearCachedUrlAction::run($entry === 'row clear' ? $target : $targetUrl, $domain))->toBe($supported);
-    } elseif ($entry === 'frontend-authoring clear') {
-        expect(ClearAffectedCachedUrlsAction::run($page, [$targetUrl], 'https://example.test/unrelated'))->toBe($supported ? 1 : 0);
     } elseif ($entry === 'PageCache forget') {
         expect($cache->forget($request->getRequestUri()))->toBe($supported);
     } elseif ($entry === 'CLI clear') {
@@ -312,6 +328,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
             $served = resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): never => throw new RuntimeException('A seeded cache hit must not render origin.'));
             expect($served->getContent())->toBe('old:' . $paths->pathForRequestUrl($request, $domain));
         }
+
         $request->attributes->set(HtmlCacheMiddleware::BYPASS_CACHE_READ_ATTRIBUTE, true);
         $body = match ($entry) {
             'middleware CSRF safety' => '<form><input type="hidden" name="_token" value="session-token"></form>',
@@ -337,10 +354,12 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
             ));
             app()->instance(RenderHookRegistry::class, $hooks);
         }
+
         $origin = static function () use ($entry, $body, $status): Response {
             if ($entry === 'middleware missing capture') {
                 app()->offsetUnset(RenderHookFragmentRegistry::class);
             }
+
             $fragment = $entry === 'middleware non-HTML fragment'
                 ? resolve(RenderHookRegistry::class)->renderAll(RenderHookLocation::BodyEnd)
                 : '';
@@ -366,6 +385,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
                 expect($stored->headers->get('X-Frontend-Cache'))->toBe('HIT')
                     ->and($stored->getContent())->toBe('old:' . $paths->pathForRequestUrl($storedRequest, $domain));
             }
+
             PurgeEdgeCacheAction::assertNotPushed();
 
             return;
@@ -386,6 +406,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
         expect($missing->getContent())->toBe('fresh error output')
             ->and($missing->getStatusCode())->toBe(404);
     }
+
     expect(invalidationMatrixFiles())->toBe($expectedFiles)
         ->and(invalidationMatrixRows())->toBe($expectedRows);
     foreach ($targetRequests as $nextRequest) {
@@ -397,6 +418,7 @@ function invalidationMatrixScenario(HtmlCacheTestCase $test, SiteDomain $domain,
         expect($hit->getContent())->toBe('fresh public output')
             ->and($hit->getStatusCode())->toBe(200);
     }
+
     expect(array_diff_key(invalidationMatrixFiles(), array_fill_keys($targetFiles, true)))->toBe($expectedFiles)
         ->and(array_intersect_key(invalidationMatrixRows(), $expectedRows))->toBe($expectedRows);
 }
@@ -457,10 +479,11 @@ it('invalidates exactly the selected URL scope across the complete entry point m
             try {
                 invalidationMatrixScenario($this, $domain, $neighbour, $page, $entry, $targetPath, $fragment, reuseSeed: $scenarios > 0);
             } catch (Throwable $exception) {
-                throw new RuntimeException(sprintf('Matrix scenario "%s" / "%s" / "%s" failed: %s', $entry, $targetPath, $fragmentLabel, $exception->getMessage()), previous: $exception);
+                throw new RuntimeException(sprintf('Matrix scenario "%s" / "%s" / "%s" failed: %s', $entry, $targetPath, $fragmentLabel, $exception->getMessage()), $exception->getCode(), previous: $exception);
             } finally {
                 $connection->rollBack();
             }
+
             $scenarios++;
         }
     }
@@ -472,12 +495,14 @@ it('invalidates exactly the selected URL scope across the complete entry point m
     'middleware synthetic 308', 'middleware non-HTML fragment', 'middleware missing capture',
     'middleware disabled 301', 'middleware disabled 308',
     'retirement', 'string clear', 'row clear', 'PageCache forget', 'CLI clear',
-    'model mark-stale', 'site mark-stale', 'all mark-stale', 'frontend-authoring clear',
+    'model mark-stale', 'site mark-stale', 'all mark-stale',
 ]);
 
 it('guards retirement on a natural middleware HTML safety miss', function (int $status, bool $suppressPurge, bool $visitor, bool $privatePolicy): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $paths = resolve(HtmlCachePathResolver::class);
     $url = 'https://example.test/page';
     $fragmentRequest = invalidationMatrixRequest($url, 'articles');
@@ -496,6 +521,7 @@ it('guards retirement on a natural middleware HTML safety miss', function (int $
     if ($visitor) {
         $request->cookies->set(config()->string('session.cookie'), 'visitor-session');
     }
+
     $body = '<form><input type="hidden" name="_token" value="session-token"></form>';
     $response = resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): Response => response($body, $status, [
         'Content-Type' => 'text/html', 'Cache-Control' => $privatePolicy ? 'private, no-store' : 'public',
@@ -511,6 +537,7 @@ it('guards retirement on a natural middleware HTML safety miss', function (int $
     } else {
         PurgeEdgeCacheAction::assertNotPushed();
     }
+
     $nextRequest = invalidationMatrixRequest($url, 'articles');
     $next = resolve(HtmlCacheMiddleware::class)->handle($nextRequest, static fn (): Response => response('fresh fragment', 200, [
         'Content-Type' => 'text/html', 'Cache-Control' => 'private, no-store',
@@ -522,6 +549,8 @@ it('guards retirement on a natural middleware HTML safety miss', function (int $
 it('preserves previous artefacts on transient middleware write rejections', function (string $rejection): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $fragmentRequest = invalidationMatrixRequest($url, 'articles');
     $path = resolve(HtmlCachePathResolver::class)->pathForRequestUrl($fragmentRequest, $domain);
@@ -530,6 +559,7 @@ it('preserves previous artefacts on transient middleware write rejections', func
     $beforeRows = invalidationMatrixRows();
     $request = invalidationMatrixRequest($url, null);
     $request->attributes->set(HtmlCacheMiddleware::SYNTHETIC_RENDER_ATTRIBUTE, $rejection === 'synthetic 302');
+
     $response = resolve(HtmlCacheMiddleware::class)->handle($request, static function (Request $request) use ($rejection): Response {
         if ($rejection === 'fragment failure') {
             $request->attributes->set(HtmlCacheMiddleware::FRAGMENT_RENDER_FAILED_ATTRIBUTE, true);
@@ -554,6 +584,8 @@ it('preserves previous artefacts on transient middleware write rejections', func
 it('keeps transient origin rejections retryable across cache consumers', function (string $entry, string $rejection): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $paths = resolve(HtmlCachePathResolver::class);
     foreach ([$url, 'https://example.test/neighbour'] as $seedUrl) {
@@ -565,6 +597,7 @@ it('keeps transient origin rejections retryable across cache consumers', functio
                 Storage::disk('page_cache')->put($file . PageCache::FRAGMENT_METADATA_EXTENSION, json_encode(new RenderHookFragmentCacheData('old:' . $file, [])->metadata(), JSON_THROW_ON_ERROR));
             }
         }
+
         CachedModelUrl::query()->create([
             'url' => $seedUrl, 'url_hash' => CachedModelUrl::hashUrl($seedUrl),
             'path' => Request::create($seedUrl)->getPathInfo(),
@@ -572,6 +605,7 @@ it('keeps transient origin rejections retryable across cache consumers', functio
             'cacheable_type' => SiteDomain::class, 'cacheable_id' => $domain->id,
         ]);
     }
+
     $beforeFiles = invalidationMatrixFiles();
     $beforeRows = invalidationMatrixRows();
     $origin = new class
@@ -637,9 +671,11 @@ it('keeps transient origin rejections retryable across cache consumers', functio
         } catch (RuntimeException $exception) {
             $failure = $exception;
         }
+
         expect($failure)->toBeInstanceOf(RuntimeException::class)
             ->not->toBeInstanceOf(StaleCachedUrlNotApplicableException::class);
     }
+
     expect(invalidationMatrixFiles())->toBe($beforeFiles)
         ->and(invalidationMatrixRows())->toBe($beforeRows)
         ->and($checkpoints)->toBe([]);
@@ -658,6 +694,7 @@ it('keeps transient origin rejections retryable across cache consumers', functio
     } else {
         $attempt();
     }
+
     $request = invalidationMatrixRequest($url, null);
     expect(Storage::disk('page_cache')->get($paths->pathForRequestUrl($request, $domain)))->toBe('fresh output');
     if ($entry === 'static generation') {
@@ -671,6 +708,8 @@ it('keeps transient origin rejections retryable across cache consumers', functio
 it('preserves disabled cache artefacts for configured bypass redirects', function (int $status, string $entry): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $request = invalidationMatrixRequest($url, null);
     $path = resolve(HtmlCachePathResolver::class)->pathForRequestUrl($request, $domain);
@@ -685,6 +724,7 @@ it('preserves disabled cache artefacts for configured bypass redirects', functio
     $beforeRows = invalidationMatrixRows();
     config()->set('capell-html-cache.enabled', false);
     config()->set('capell-html-cache.bypass.paths', ['page']);
+
     $origin = response('redirect output', $status, ['Location' => '/destination', 'Content-Type' => 'text/html']);
     if ($entry === 'retirement') {
         expect(retireDeclaredHtmlCacheOriginResponse($request, $origin))->toBeNull();
@@ -692,6 +732,7 @@ it('preserves disabled cache artefacts for configured bypass redirects', functio
         $response = resolve(HtmlCacheMiddleware::class)->handle($request, static fn (): Response => $origin);
         expect($response->getStatusCode())->toBe($status);
     }
+
     expect(invalidationMatrixFiles())->toBe($beforeFiles)
         ->and(invalidationMatrixRows())->toBe($beforeRows);
     PurgeEdgeCacheAction::assertNotPushed();
@@ -701,6 +742,8 @@ it('preserves disabled cache artefacts for configured bypass redirects', functio
 it('replaces old successful HTML with a refreshed 404 across origin consumers', function (string $entry, bool $suppressPurge): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $row = invalidationMatrixSeed($url, $domain);
     invalidationMatrixSeed('https://example.test/neighbour', $domain);
@@ -716,6 +759,7 @@ it('replaces old successful HTML with a refreshed 404 across origin consumers', 
     } else {
         expect(ProcessStaleHtmlCacheAction::run(1, $suppressPurge))->toHaveProperties(['attempted' => 1, 'succeeded' => 1, 'failed' => 0]);
     }
+
     $request = invalidationMatrixRequest($url, null);
     $paths = resolve(HtmlCachePathResolver::class);
     $html = $paths->pathForRequestUrl($request, $domain);
@@ -734,6 +778,7 @@ it('replaces old successful HTML with a refreshed 404 across origin consumers', 
     if ($entry !== 'refresh') {
         expect($stale->refresh()->status)->toBe(StaleCachedUrl::STATUS_PROCESSED);
     }
+
     if ($suppressPurge) {
         PurgeEdgeCacheAction::assertNotPushed();
     } else {
@@ -744,6 +789,8 @@ it('replaces old successful HTML with a refreshed 404 across origin consumers', 
 it('uses the origin decision despite outer middleware rewriting cache headers', function (string $entry, string $originMode): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $row = invalidationMatrixSeed($url, $domain);
     $before = invalidationMatrixFiles();
@@ -754,6 +801,7 @@ it('uses the origin decision despite outer middleware rewriting cache headers', 
         $resolver->shouldReceive('shouldBypass')->andReturnTrue();
         app()->instance(CacheBypassResolver::class, $resolver);
     }
+
     Route::get('/page', static fn (): Response => response($originMode === 'rejected' ? '<main data-capell-editor="1">private output</main>' : 'fresh output', 200, ['Content-Type' => 'text/html', 'Cache-Control' => 'public']))
         ->middleware([InvalidationMatrixOuterHeaders::class, HtmlCacheMiddleware::class]);
     $failure = null;
@@ -772,7 +820,8 @@ it('uses the origin decision despite outer middleware rewriting cache headers', 
         } catch (RuntimeException $exception) {
             $failure = $exception;
         }
-        expect($failure === null)->toBe($originMode === 'published')->and($checkpoints)->toBe($originMode === 'published' ? [$url] : []);
+
+        expect(! $failure instanceof RuntimeException)->toBe($originMode === 'published')->and($checkpoints)->toBe($originMode === 'published' ? [$url] : []);
     } else {
         // Mark before disabling automatic cache refresh.
         config()->set('capell-html-cache.enabled', true);
@@ -786,19 +835,22 @@ it('uses the origin decision despite outer middleware rewriting cache headers', 
             } catch (RuntimeException $exception) {
                 $failure = $exception;
             }
-            expect($failure === null)->toBe($originMode === 'published');
+
+            expect(! $failure instanceof RuntimeException)->toBe($originMode === 'published');
         } elseif ($entry === 'queued refresh') {
             try {
                 new RefreshOriginStaleCachedUrlJob($url)->handle();
             } catch (RuntimeException $exception) {
                 $failure = $exception;
             }
-            expect($failure === null)->toBe($originMode === 'published');
+
+            expect(! $failure instanceof RuntimeException)->toBe($originMode === 'published');
         } else {
             $result = ProcessStaleHtmlCacheAction::run(1);
             expect($result->notApplicable)->toBe(0)->and($result->failed)->toBe($originMode === 'published' ? 0 : 1);
         }
     }
+
     if ($originMode === 'published') {
         expect(Storage::disk('page_cache')->get(resolve(HtmlCachePathResolver::class)->pathForRequestUrl($url, $domain)))->toBe('fresh output');
     } else {
@@ -830,16 +882,15 @@ it('clears unresolvable legacy tracking without guessing filenames or throwing',
         expect(ClearCachedUrlsForSurrogateKeysAction::run(['page-' . $page->id]))->toBe(0);
     } elseif ($entry === 'page URL clear') {
         expect(ClearCachedPageUrlsAction::run(collect([$url])))->toBe(0);
-    } elseif ($entry === 'frontend-authoring clear') {
-        expect(ClearAffectedCachedUrlsAction::run($page, [$url], 'https://example.test/'))->toBe(0);
     } elseif ($entry === 'row clear job') {
         ClearCachedUrlAction::makeJob($row)->handle();
     } else {
         expect(ClearCachedUrlAction::run($entry === 'string clear' ? $url : $row))->toBeFalse();
     }
+
     expect(invalidationMatrixFiles())->toBe($before)->and(invalidationMatrixRows())->toBe($beforeRows);
     PurgeEdgeCacheAction::assertPushed();
-})->with(['string clear', 'row clear', 'row clear job', 'frontend-authoring clear', 'model clear', 'surrogate clear', 'page URL clear'])->with([false, true]);
+})->with(['string clear', 'row clear', 'row clear job', 'model clear', 'surrogate clear', 'page URL clear'])->with([false, true]);
 
 it('limits recorded ownership reads to the target path instead of hydrating the domain index', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
@@ -848,6 +899,7 @@ it('limits recorded ownership reads to the target path instead of hydrating the 
     for ($i = 0; $i < 20; $i++) {
         invalidationMatrixSeed('https://example.test/other-' . $i, $domain);
     }
+
     $hydrated = [];
     CachedModelUrl::retrieved(static function (CachedModelUrl $row) use (&$hydrated): void {
         $hydrated[] = $row->path;
@@ -874,6 +926,7 @@ it('uses shared eviction for static refresh including fragments historical keys 
         Storage::disk('page_cache')->put($file, 'old historical HTML');
         Storage::disk('page_cache')->put($file . PageCache::FRAGMENT_METADATA_EXTENSION, 'old historical metadata');
     }
+
     invalidationMatrixSeed('https://example.test/neighbour', $domain);
     $before = invalidationMatrixFiles();
     $expected = array_filter($before, static fn (string $file): bool => str_contains($file, '/neighbour'), ARRAY_FILTER_USE_KEY);
@@ -894,6 +947,8 @@ it('uses shared eviction for static refresh including fragments historical keys 
 it('surfaces exhausted transient refreshes in health while preserving their artefacts', function (string $entry): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $row = invalidationMatrixSeed($url, $domain);
     expect(MarkCachedUrlStaleAction::run($row))->toBe(1);
@@ -905,18 +960,39 @@ it('surfaces exhausted transient refreshes in health while preserving their arte
     } else {
         expect(ProcessStaleHtmlCacheAction::run(1)->failed)->toBe(1);
     }
+
     expect(StaleCachedUrl::query()->where('url', $url)->firstOrFail()->status)->toBe(StaleCachedUrl::STATUS_EXHAUSTED)
         ->and(invalidationMatrixFiles())->toBe($before)
         ->and(HtmlCacheHealthCheck::runDiagnostics()->contains(static fn ($result): bool => ! $result->passed && str_contains($result->message, 'exhausted')))->toBeTrue();
     PurgeEdgeCacheAction::assertNotPushed();
 })->with(['queued refresh', 'process-stale']);
 
+it('stops warning about a page that would not refresh once its old copy is gone, and not before', function (): void {
+    // Catches: a warning about old HTML that stays for ever, although the owner cleared the page as it says.
+    $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    Queue::fake();
+    $row = invalidationMatrixSeed('https://example.test/page', $domain);
+    expect(MarkCachedUrlStaleAction::run($row))->toBe(1);
+    StaleCachedUrl::query()->firstOrFail()->update(['status' => StaleCachedUrl::STATUS_EXHAUSTED, 'failed_at' => now()]);
+    $warns = static fn (): bool => ! new HtmlCacheHealthCheck()->exhaustedStaleUrlsCheck()->passed;
+
+    PruneHtmlCacheMetadataAction::run();
+    expect($warns())->toBeTrue();
+
+    Storage::disk('page_cache')->delete(Storage::disk('page_cache')->allFiles());
+    PruneHtmlCacheMetadataAction::run();
+
+    expect($warns())->toBeFalse();
+});
+
 it('enforces accepted status origin reason disablement and purge suppression at every automatic entry', function (string $entry, int $status, bool $enabled, bool $suppressPurge): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
+    $neighbour = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'neighbour.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     $row = invalidationMatrixSeed($url, $domain);
-    $neighbour = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'neighbour.test', 'path' => null]);
     invalidationMatrixSeed('https://neighbour.test/page', $neighbour);
     $beforeFiles = invalidationMatrixFiles();
     $beforeRows = invalidationMatrixRows();
@@ -939,7 +1015,7 @@ it('enforces accepted status origin reason disablement and purge suppression at 
         if ($entry === 'middleware') {
             expect(resolve(HtmlCacheMiddleware::class)->handle($request, $origin)->getStatusCode())->toBe($status);
         } else {
-            expect(retireDeclaredHtmlCacheOriginResponse($request, $origin($request)) !== null)->toBe($retired);
+            expect(retireDeclaredHtmlCacheOriginResponse($request, $origin($request)) instanceof HtmlCacheEligibilityReason)->toBe($retired);
         }
     } elseif ($entry === 'static generation') {
         config()->set('capell-html-cache.enabled', $enabled);
@@ -954,7 +1030,8 @@ it('enforces accepted status origin reason disablement and purge suppression at 
         } catch (RuntimeException $exception) {
             $failure = $exception;
         }
-        expect($failure === null)->toBe($retired && $status < 300);
+
+        expect(! $failure instanceof RuntimeException)->toBe($retired && $status < 300);
     } else {
         match ($entry) {
             'model mark-stale' => MarkCachedUrlsForModelStaleAction::run($domain),
@@ -973,6 +1050,7 @@ it('enforces accepted status origin reason disablement and purge suppression at 
             } catch (RuntimeException $exception) {
                 $failure = $exception;
             }
+
             expect($failure instanceof StaleCachedUrlNotApplicableException)->toBe($retired);
         } elseif ($entry === 'queued refresh') {
             try {
@@ -980,19 +1058,23 @@ it('enforces accepted status origin reason disablement and purge suppression at 
             } catch (RuntimeException $exception) {
                 $failure = $exception;
             }
-            expect($failure === null)->toBe($retired);
+
+            expect(! $failure instanceof RuntimeException)->toBe($retired);
         } else {
             $result = ProcessStaleHtmlCacheAction::run(1, $suppressPurge);
             expect($result)->toHaveProperties(['attempted' => 1, 'notApplicable' => $retired ? 1 : 0, 'failed' => $retired ? 0 : 1]);
         }
+
         if ($entry !== 'refresh') {
             expect($stale->refresh()->status)->toBe($retired ? StaleCachedUrl::STATUS_NOT_APPLICABLE : StaleCachedUrl::STATUS_FAILED);
         }
     }
+
     $expectedFiles = $retired ? array_filter($beforeFiles, static fn (string $file): bool => str_starts_with($file, 'https.neighbour.test/'), ARRAY_FILTER_USE_KEY) : $beforeFiles;
     if ($retired) {
         unset($beforeRows[$row->id]);
     }
+
     expect(invalidationMatrixFiles())->toBe($expectedFiles)->and(invalidationMatrixRows())->toBe($beforeRows);
     if ($retired && ! $suppressPurge) {
         PurgeEdgeCacheAction::assertPushed();
@@ -1005,6 +1087,8 @@ it('enforces accepted status origin reason disablement and purge suppression at 
 it('does not infer retirement when no origin boundary declared a decision', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
     bindHtmlCacheFrontendContext();
+    // Making the records cleared pages too. What is queued from here on is what the test did.
+    Queue::fake();
     $url = 'https://example.test/page';
     invalidationMatrixSeed($url, $domain);
     $beforeFiles = invalidationMatrixFiles();
@@ -1029,13 +1113,12 @@ it('allows explicit clears while caching is disabled without widening the stored
         $this->artisan('capell:html-cache:clear', ['slug' => $path])->assertSuccessful();
     } elseif ($entry === 'PageCache forget') {
         expect(resolve(PageCache::class)->forget($path))->toBeTrue();
-    } elseif ($entry === 'frontend-authoring clear') {
-        expect(ClearAffectedCachedUrlsAction::run($domain, [$url], 'https://example.test/'))->toBe(1);
     } else {
         expect(ClearCachedUrlAction::run($entry === 'row clear' ? $row : $url, $domain))->toBeTrue();
     }
+
     expect(invalidationMatrixFiles())->toBe($expected)->and(invalidationMatrixRows())->toBe($beforeRows);
-})->with(['string clear', 'row clear', 'PageCache forget', 'CLI clear', 'frontend-authoring clear'])->with(['/page', '/page?page=2']);
+})->with(['string clear', 'row clear', 'PageCache forget', 'CLI clear'])->with(['/page', '/page?page=2']);
 
 it('clears a same-site legacy row with no domain reference without attributing it to the current domain', function (): void {
     $domain = SiteDomain::factory()->create(['scheme' => 'https', 'domain' => 'example.test', 'path' => null]);
@@ -1066,6 +1149,7 @@ it('preserves recorded encoded-path neighbours when clearing a decoded path', fu
         $expected[$file] = $before[$file];
         $expected[$file . PageCache::FRAGMENT_METADATA_EXTENSION] = $before[$file . PageCache::FRAGMENT_METADATA_EXTENSION];
     }
+
     ksort($expected);
     expect(ClearCachedUrlAction::run($target, $domain))->toBeTrue()
         ->and(invalidationMatrixFiles())->toBe($expected)

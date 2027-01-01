@@ -1,8 +1,6 @@
 <?php
 
 declare(strict_types=1);
-
-use Capell\Core\Models\Page;
 use Capell\Core\Models\Site;
 use Capell\Frontend\Actions\RenderPlainMaintenancePageAction;
 use Capell\Frontend\Support\Maintenance\MaintenanceManifestStore;
@@ -907,6 +905,26 @@ it('explains the page, shows when the cache was generated and previews it', func
         ->mountAction(TestAction::make('preview_' . $domain->site_id)->schemaComponent('maintenance-site-' . $domain->site_id, schema: 'content'))
         ->assertActionMounted(TestAction::make('preview_' . $domain->site_id)->schemaComponent('maintenance-site-' . $domain->site_id, schema: 'content'))
         ->assertMountedActionModalSeeHtml(['<iframe sandbox="allow-same-origin"', '&lt;base href=&quot;https://preview.test/&quot;&gt;', '&lt;h1&gt;Maintenance&lt;/h1&gt;']);
+});
+
+it('says what visitors will see before it takes one site or every site offline', function (): void {
+    // Catches: a button that closes every site to visitors behind a question that does not say so.
+    Queue::fake();
+    $domain = maintenanceCacheSiteDomain('told-first.test');
+    $admin = User::factory()->create();
+    $admin->assignRole('super_admin');
+
+    test()->actingAs($admin);
+    $run = PrepareSiteMaintenanceCacheAction::run($admin, (int) $domain->site_id);
+    new GenerateMaintenancePagesJob($run->id, [(int) $domain->site_id])->handle();
+    $site = TestAction::make('enable_site_' . $domain->site_id)->schemaComponent('maintenance-site-' . $domain->site_id, schema: 'content');
+
+    Livewire::test(MaintenanceCachePage::class)
+        ->mountAction('review-and-enable')
+        ->assertMountedActionModalSee(__('capell-html-cache::admin.maintenance_global_enable_effect'));
+    Livewire::test(MaintenanceCachePage::class)
+        ->mountAction($site)
+        ->assertMountedActionModalSee(__('capell-html-cache::admin.maintenance_site_enable_effect'));
 });
 
 it('keeps disable override available when a site with an active override fails to regenerate', function (): void {

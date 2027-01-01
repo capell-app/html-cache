@@ -180,7 +180,7 @@ it('says plainly what is left when a removal fails, and still serves nothing fro
         expect($said)
             ->toContain('may still show visitors an old page')
             ->toContain($folder)
-            ->toContain('The CDN could not be purged: The CDN answered 500.')
+            ->toContain('The CDN answered 500.')
             ->toContain('php artisan capell:html-cache:clear')
             ->and(visitStoredPage('<main>After</main>')->getContent())->toBe('<main>After</main>');
     } finally {

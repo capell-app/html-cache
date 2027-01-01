@@ -20,15 +20,14 @@ This guide is for owners and operators who manage how fast pages load. HTML Cach
 
 ### How to find which URLs are cached and what they depend on
 
-1. In the admin sidebar, open the **Settings** group.
-2. Open **Site health**, then **Cached pages** beneath it.
-3. The **Cache map** lists each cached **URL** with its **Site**, **Language**, when it was **Cached at**, and when it was **Last seen**.
-4. The **Dependencies** show which content a page relies on, so you know which pages to clear when that content changes.
-5. Use **Resource search** to find the URLs tied to a specific item by its title, name, slug, or ID.
+1. Open **Pages** and click the **Cached pages** card above the list. The list is not in the sidebar.
+2. Each row names one item a cached page shows, with the page's address beneath it, its **Site**, **Language**, when it was **Cached at**, and when it was **Last seen**. A page that shows several items has several rows.
+3. To see it the other way round, open **Site health** in the **Settings** group and find the **Cache map**. The **Dependencies** show which content a page relies on, so you know which pages to clear when that content changes.
+4. There, choose **Explore all** and use **Resource search** to find the URLs tied to a specific item by its title, name, slug, or ID.
 
 ### How to diagnose uncached public pages
 
-Open **System > Site health > Uncached public pages**. Access uses the
+Open **Settings > Site health > Uncached public pages**. Access uses the
 same cache-view permission and site scope as **Cached pages**. The list expands
 enabled CMS URLs with enabled, publicly accessible blueprints over their enabled
 site and language domains; it includes page-backed redirects and URLs without a
@@ -44,6 +43,7 @@ files remain visible even if index rows exist. Blocking reasons match `capell:ht
 for the same URL. Run the command without `--no-render` to draw the page and see which package or header keeps it out. Cache-file state, recorded `stale_cached_urls` refresh status,
 last error and canonical-path mismatch are displayed separately.
 Response-only blockers are known only when a previous refresh recorded them.
+The list shows 50 addresses at a time. Under each sentence stands the code that the command prints.
 
 **Cached at** comes from the most recent `cached_model_urls.cached_at` value;
 **Recorded cached hits** uses the largest dependency-row count for that URL,
@@ -75,22 +75,22 @@ measured durations sort slowest first; unknown durations sort last.
 
 ### How to clear a cached page when a change is not showing
 
-1. Open **System > Site health > Cached pages**.
+1. Open **Pages** and click the **Cached pages** card above the list.
 2. Find the **URL** whose saved copy is out of date.
 3. Use **Clear URL** on that row to remove its saved copy for that site and language. Other sites and languages are left alone.
 4. The page rebuilds its saved copy the next time a visitor loads it.
-5. To clear more than one page, clear each affected URL. **Clear selection** in the Cache Map only resets its filters; it does not clear cached pages.
+5. To clear more than one page, clear each affected URL.
 
 ### How to turn on maintenance mode while you work
 
 1. In the admin sidebar, open the **Settings** group, expand **Site health**, and click **Maintenance cache**.
-2. To take every site offline for visitors, use **Regenerate** if the page is not ready, then **Review and enable** and confirm. To bring them back, click **Exit maintenance**.
-3. To take a single site offline instead, use the per-site override controls and **Enable override** or **Disable override** for that site.
+2. To take every site offline for visitors, use **Regenerate** if the page is not ready, then **Take all sites offline** and confirm. To bring them back, click **Put all sites back online**.
+3. To take a single site offline instead, use **Take this site offline** or **Put this site back online** in that site's section.
 4. While maintenance is on, visitors see a static maintenance page instead of the normal site.
 
 ### How to prepare the maintenance page in advance
 
-1. Open **System > Site health > Maintenance cache**.
+1. Open **Settings > Site health > Maintenance cache**.
 2. Click **Regenerate** at the top to build the static maintenance page for every site, or **Regenerate** on a site's section for that site. Use **Preview** to see the generated page.
 3. Use **Edit maintenance page** to change what visitors see while a site is offline, and **Edit 404 page** to change the page shown when an address is not found.
 4. Each site shows its status (**Not generated**, **Generating**, **Ready** or **Failed**) and when it was last generated. The page updates itself while a run is active.
@@ -113,11 +113,12 @@ measured durations sort slowest first; unknown durations sort last.
 
 ## Troubleshooting
 
-| What you see                                           | What it means                                         | What to do                                                                                          |
-| ------------------------------------------------------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| A change is not showing on the live site               | The page is still being served from an old saved copy | Open **Cached pages**, find the **URL**, and use **Clear URL**; the page rebuilds on the next visit |
-| Cache coverage looks low                               | Some pages have not been saved yet                    | Leave it; pages are saved as visitors load them, or clear and let them rebuild                      |
-| The **Regeneration queue** shows **Failed** rows       | A page could not rebuild its saved copy               | Note the **Reason** shown, then ask your developer to look into it                                  |
-| Visitors see the maintenance page when they should not | Maintenance mode is still on                          | Open **Maintenance cache** and click **Exit maintenance**, or turn off the per-site override        |
-| The maintenance page looks wrong or empty              | It was not generated, or its content needs updating   | Use **Edit maintenance page**, then **Regenerate**                                                  |
-| Site health flags the **HTML cache** section           | The cache storage or safety check needs attention     | Read the message in **Site health** and pass the remediation note to your developer                 |
+| What you see                                           | What it means                                         | What to do                                                                                                               |
+| ------------------------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| A change is not showing on the live site               | The page is still being served from an old saved copy | Open **Cached pages**, find the **URL**, and use **Clear URL**; the page rebuilds on the next visit                      |
+| Cache coverage looks low                               | Some pages have not been saved yet                    | Leave it; pages are saved as visitors load them, or clear and let them rebuild                                           |
+| The **Regeneration queue** shows **Failed** rows       | A page could not rebuild its saved copy               | Note the **Reason** shown, then ask your developer to look into it                                                       |
+| Visitors see the maintenance page when they should not | Maintenance mode is still on                          | Open **Maintenance cache** and click **Put all sites back online**, or **Put this site back online** for one site        |
+| The maintenance page looks wrong or empty              | It was not generated, or its content needs updating   | Use **Edit maintenance page**, then **Regenerate**                                                                       |
+| Site health says the pages are not all stored          | Making them again after an update has not finished    | Visitors still see every page. Ask your developer to check the queue worker and run `php artisan capell:runtime-refresh` |
+| Site health flags the **HTML cache** section           | The cache storage or safety check needs attention     | Read the message in **Site health** and pass the remediation note to your developer                                      |

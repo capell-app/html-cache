@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace Capell\HtmlCache\Actions;
 
+use Capell\HtmlCache\Exceptions\StoredPagesClearOverdueException;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCachePublicationGuard;
+use Carbon\CarbonImmutable;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
 
 /**
- * @method static int run(list<CachedModelUrl|string> $urls)
+ * @method static int run(list<CachedModelUrl|string> $urls, ?CarbonImmutable $deadline = null)
  */
 final class WithdrawCachedUrlsAction
 {
@@ -25,8 +27,9 @@ final class WithdrawCachedUrlsAction
      * other URL still publish.
      *
      * @param  list<CachedModelUrl|string>  $urls
+     * @param  CarbonImmutable|null  $deadline  gives up with a StoredPagesClearOverdueException once this has passed
      */
-    public function handle(array $urls): int
+    public function handle(array $urls, ?CarbonImmutable $deadline = null): int
     {
         $paths = resolve(HtmlCachePathResolver::class);
         $urlKeys = [];
@@ -34,7 +37,7 @@ final class WithdrawCachedUrlsAction
         foreach ($urls as $url) {
             $urlString = $url instanceof CachedModelUrl ? $url->url : $url;
 
-            if ($paths->hasSafeKey($urlString)) {
+            if ($paths->hasSafeKey($urlString) && $paths->hasTrustedHost($urlString)) {
                 $urlKeys[] = HtmlCachePublicationGuard::urlKeyForUrl($urlString);
             }
         }
@@ -43,10 +46,12 @@ final class WithdrawCachedUrlsAction
         // these URLs is refused whether it publishes before or after deletion.
         resolve(HtmlCachePublicationGuard::class)->fence($urlKeys);
 
-        return PurgeEdgeCacheAction::batch(static function () use ($urls): int {
+        return PurgeEdgeCacheAction::batch(static function () use ($urls, $deadline): int {
             $withdrawn = 0;
 
             foreach ($urls as $url) {
+                throw_if($deadline?->isPast() ?? false, StoredPagesClearOverdueException::class);
+
                 if (ClearCachedUrlAction::run($url, allPorts: true, prefenced: true)) {
                     $withdrawn++;
                 }

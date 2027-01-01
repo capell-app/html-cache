@@ -32,14 +32,14 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * @method static HtmlCacheEligibilityReportData run(Request $request, ?Response $response = null, ?PageUrl $pageUrl = null, bool $inspectCacheState = true)
+ * @method static HtmlCacheEligibilityReportData run(Request $request, ?Response $response = null, ?PageUrl $pageUrl = null, bool $inspectCacheState = true, bool $readMetrics = true)
  */
 final class BuildHtmlCacheEligibilityReportAction
 {
     use AsFake;
     use AsObject;
 
-    public function handle(Request $request, ?Response $response = null, ?PageUrl $pageUrl = null, bool $inspectCacheState = true): HtmlCacheEligibilityReportData
+    public function handle(Request $request, ?Response $response = null, ?PageUrl $pageUrl = null, bool $inspectCacheState = true, bool $readMetrics = true): HtmlCacheEligibilityReportData
     {
         $reasons = [
             ...$this->requestReasons($request, $response instanceof Response),
@@ -69,7 +69,7 @@ final class BuildHtmlCacheEligibilityReportAction
             fragmented: $this->fragmentKeys() !== [],
             fragmentKeys: $this->fragmentKeys(),
             // Runtime eligibility is a hot path; only scoped inspections read metrics.
-            requestMetrics: $pageUrl instanceof PageUrl ? ReadHtmlCacheRequestMetricsAction::run($request, $pageUrl) : null,
+            requestMetrics: $readMetrics && $pageUrl instanceof PageUrl ? ReadHtmlCacheRequestMetricsAction::run($request, $pageUrl) : null,
         );
     }
 

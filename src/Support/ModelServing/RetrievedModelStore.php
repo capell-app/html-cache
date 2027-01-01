@@ -106,7 +106,8 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
         $this->retrievedModels = [];
     }
 
-    public function flushToUrl(string $url): void
+    /** @param  int|null  $withdrawalsBefore  see HtmlCachePublicationGuard::withdrawalsBefore() */
+    public function flushToUrl(string $url, ?int $withdrawalsBefore = null): void
     {
         // Emptied before anything is written: a page that cannot be noted must not
         // pass its records on to the next page this process renders.
@@ -118,7 +119,7 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
         }
 
         if ($this->isSyntheticRender()) {
-            RecordCachedModelUrlsAction::run($url, $retrievedModels, CarbonImmutable::now());
+            RecordCachedModelUrlsAction::run($url, $retrievedModels, CarbonImmutable::now(), $withdrawalsBefore);
 
             return;
         }
@@ -132,9 +133,9 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
         if ($mode === 'deferred') {
             $seenAt = CarbonImmutable::now();
 
-            defer(static function () use ($url, $retrievedModels, $seenAt): void {
+            defer(static function () use ($url, $retrievedModels, $seenAt, $withdrawalsBefore): void {
                 try {
-                    dispatch_sync(new RegisterCachedModelUrlsJob($url, $retrievedModels, $seenAt));
+                    dispatch_sync(new RegisterCachedModelUrlsJob($url, $retrievedModels, $seenAt, $withdrawalsBefore));
                 } catch (Throwable $throwable) {
                     Log::warning('Unable to record cached model URLs after rendering.', [
                         'url' => $url,
@@ -146,9 +147,9 @@ final class RetrievedModelStore implements CapturesRenderedModelIdentities
                 }
             });
         } elseif ($mode === 'async') {
-            dispatch(new RegisterCachedModelUrlsJob($url, $retrievedModels, CarbonImmutable::now()));
+            dispatch(new RegisterCachedModelUrlsJob($url, $retrievedModels, CarbonImmutable::now(), $withdrawalsBefore));
         } else {
-            dispatch_sync(new RegisterCachedModelUrlsJob($url, $retrievedModels, CarbonImmutable::now()));
+            dispatch_sync(new RegisterCachedModelUrlsJob($url, $retrievedModels, CarbonImmutable::now(), $withdrawalsBefore));
         }
     }
 

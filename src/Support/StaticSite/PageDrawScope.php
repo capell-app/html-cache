@@ -9,7 +9,9 @@ use Capell\Core\Support\Cache\CapellCacheManager;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Foundation\Application as FoundationApplication;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Translation\Translator;
 use Livewire\Livewire;
 use ReflectionProperty;
 
@@ -33,10 +35,17 @@ final class PageDrawScope
     {
         $container = Container::getInstance();
         $callers = self::scopedInstances($container);
+        $callbacks = self::terminatingCallbacks($container);
         self::forgetScopedInstances($container);
 
         try {
-            return $draw();
+            $drawn = $draw();
+
+            // What the page asked to have done at its end is done. Left in place it would be done again after every
+            // later page. After a page that broke off it may not be done yet, so then it stays.
+            self::terminatingCallbacks($container, $callbacks);
+
+            return $drawn;
         } finally {
             self::forgetScopedInstances($container);
 
@@ -44,11 +53,17 @@ final class PageDrawScope
                 $container->instance($abstract, $instance);
             }
 
+            self::forgetTextsWithoutTranslation($container);
+
             // The process keeps its own copy of each value read from the store. While a save is open those copies
             // stand for what is not committed yet, so they stay.
             if (! $container->make(AfterSave::class)->isWaiting()) {
                 $container->make(CapellCacheManager::class)->flushLocalCache();
             }
+
+            // A drawn page is made of objects that point at each other. PHP frees those only once ten thousand of them
+            // wait, which is far more than a small memory limit holds, so they go now.
+            gc_collect_cycles();
         }
     }
 
@@ -63,6 +78,56 @@ final class PageDrawScope
         if ($container->make(Application::class)->runningInConsole()) {
             Livewire::flushState();
         }
+    }
+
+    /**
+     * A page's title and text pass through the translator, which remembers every text it was asked for, whole. The
+     * language files it read stay.
+     */
+    private static function forgetTextsWithoutTranslation(Container $container): void
+    {
+        $translator = $container->make('translator');
+
+        if (! $translator instanceof Translator) {
+            return;
+        }
+
+        $translator->flushParsedKeys();
+        $loaded = new ReflectionProperty(Translator::class, 'loaded')->getValue($translator);
+
+        if (! is_array($loaded) || ! is_array($loaded['*'] ?? null)) {
+            return;
+        }
+
+        $loaded['*'] = array_filter(
+            $loaded['*'],
+            static fn (mixed $lines, int|string $group): bool => $group === '*' || array_filter((array) $lines) !== [],
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $translator->setLoaded($loaded);
+    }
+
+    /**
+     * The application can add to these callbacks but not list or forget them.
+     *
+     * @param  array<array-key, mixed>|null  $keep  what to leave in place
+     * @return array<array-key, mixed>
+     */
+    private static function terminatingCallbacks(Container $container, ?array $keep = null): array
+    {
+        if (! $container instanceof FoundationApplication) {
+            return [];
+        }
+
+        $property = new ReflectionProperty(FoundationApplication::class, 'terminatingCallbacks');
+
+        if ($keep !== null) {
+            $property->setValue($container, $keep);
+        }
+
+        $callbacks = $property->getValue($container);
+
+        return is_array($callbacks) ? $callbacks : [];
     }
 
     /** @return array<string, mixed> */

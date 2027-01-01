@@ -10,7 +10,7 @@ Super Admins, and anyone you give the cache permissions to, get a Cached pages l
 
 - **Price and availability:** Check current availability and price on the [Capell Marketplace listing](https://capell.app/marketplace/extensions/html-cache).
 - **Licence:** Published under MIT in `composer.json`.
-- **Requires:** `PHP ^8.4`, `capell-app/admin ^1.0.100`, `capell-app/core ^1.0.100`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`, `laravel/framework ^12.41.1|^13.0`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14`.
+- **Requires:** `PHP ^8.4`, `capell-app/admin ^1.0.101`, `capell-app/core ^1.0.101`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`, `laravel/framework ^12.41.1|^13.0`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14`.
 - **Install:** `composer require capell-app/html-cache`.
 
 ## Quick Start
@@ -29,7 +29,7 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 
 ## Limits And Pitfalls
 
-- Install the required Capell packages at the versions in `composer.json`: `capell-app/admin ^1.0.100`, `capell-app/core ^1.0.100`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`.
+- Install the required Capell packages at the versions in `composer.json`: `capell-app/admin ^1.0.101`, `capell-app/core ^1.0.101`, `capell-app/discovery-foundation ^1.0`, `capell-app/frontend ^1.0.81`.
 - Run migrations before opening package resources or public routes.
 - Keep the host Laravel scheduler running so package-registered schedules can execute: `Capell\HtmlCache\Manifest\HtmlCachePrivateRoutePurgeScheduleContribution (everyFiveMinutes; manifest declared)`, `capell:html-cache:process-stale (package registered)`.
 - Keep public Blade and cached HTML free of authoring markers, model IDs, permissions, signed editor URLs, and lazy database queries.
@@ -49,6 +49,13 @@ Middleware eligibility rules and dependency-indexed Actions keep cache writes, i
 - Anonymous public cache hit (frontend).
 - Public maintenance page (frontend).
 - HTML Cache maintenance cache page with admin sidebar menu open (admin).
+- Close-up of the pages list with its Cached column (admin).
+
+## Visits From Adverts
+
+Visits from adverts, letters and social networks get the stored copy. The number that each click carries is left out of the request before the page is made: `fbclid`, `gclid`, `gbraid`, `wbraid`, `dclid`, `msclkid`, `ttclid`, `twclid`, `li_fat_id`, `mc_cid` and `mc_eid`. Scripts in the browser still see it.
+
+Change the list with `bypass.ignored_query_parameters` in `config/capell-html-cache.php`. If your own code reads one of these names on the server, take the name off the list, or keep it for some addresses with `bypass.ignored_query_parameter_except_paths`. `utm_` names are not on the list, because Campaign Studio and Insights read them on the server. On a site without those packages you can add `utm_*`. An application that has published this file keeps its own list.
 
 ## Install Impact
 

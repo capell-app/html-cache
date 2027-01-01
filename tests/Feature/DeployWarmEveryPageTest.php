@@ -92,6 +92,24 @@ it('keeps warming the rest of the site when one page fails to render', function 
     expect(deployWarmVisitedPages())->toBe(['/page-1', '/page-2', '/page-3']);
 });
 
+it('stores nothing more of a site or domain that is switched off during the rebuild', function (string $switchedOff): void {
+    // Catches: a rebuild that goes on storing the pages of a site that was closed after it began.
+    $siteDomain = deployWarmSite(3);
+    Http::fake(fn () => Http::response('ok', 200));
+    Queue::fake();
+    resolve(WarmEveryPublicPage::class)->warm();
+
+    if ($switchedOff === 'site') {
+        Site::query()->whereKey($siteDomain->site_id)->update(['status' => false]);
+    } else {
+        SiteDomain::query()->whereKey($siteDomain->id)->update(['status' => false]);
+    }
+
+    new WarmPageUrlBatchJob($siteDomain->id)->handle();
+
+    expect(deployWarmVisitedPages())->toBe([]);
+})->with(['site', 'domain']);
+
 it('queues nothing when the deploy warm is switched off', function (): void {
     deployWarmSite(2);
     config(['capell-html-cache.deploy_warm.enabled' => false]);

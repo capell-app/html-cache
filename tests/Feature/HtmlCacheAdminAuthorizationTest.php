@@ -457,7 +457,6 @@ it('clears the stored rows of a page the user may clear and keeps one on a site 
 
 it('does not let a stored row whose domain was deleted stop the rest of the page being cleared', function (): void {
     [$site, $pageUrl, $page] = htmlCacheAuthorizationSitePage('stale-domain.test');
-    $own = htmlCacheAuthorizationCachedUrl($pageUrl);
     $retiredDomain = SiteDomain::query()->create([
         'site_id' => $site->id,
         'language_id' => $pageUrl->language_id,
@@ -465,12 +464,17 @@ it('does not let a stored row whose domain was deleted stop the rest of the page
         'domain' => 'retired-stale-domain.test',
         'path' => '/',
     ]);
+    // Deleting a domain clears the stored pages of its site itself, so the rows are added after it.
+    $retiredDomain->delete();
+
+    $own = htmlCacheAuthorizationCachedUrl($pageUrl);
     $stale = htmlCacheAuthorizationCachedUrl($pageUrl, 'https://retired-stale-domain.test/cached');
     $stale->forceFill(['site_domain_id' => $retiredDomain->getKey()])->save();
-    $retiredDomain->delete();
     $clearer = htmlCacheAuthorizationSiteUser($site, [HtmlCachePermission::ClearCachedModelUrls]);
 
-    expect(HtmlCacheAuthorization::canClearCachedUrl($clearer, $stale->fresh() ?? $stale))->toBeFalse();
+    expect(HtmlCacheAuthorization::canClearCachedUrl($clearer, $stale->fresh() ?? $stale))->toBeFalse()
+        ->and($own->fresh())->not->toBeNull()
+        ->and($stale->fresh())->not->toBeNull();
 
     $job = unserialize(serialize(new ClearAuthorisedPageCacheJob($clearer, $page, false)));
     throw_unless($job instanceof ClearAuthorisedPageCacheJob, RuntimeException::class);

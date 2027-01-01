@@ -14,14 +14,18 @@ use Capell\HtmlCache\Data\EdgeCachePurgeData;
 use Capell\HtmlCache\Models\CachedModelUrl;
 use Capell\HtmlCache\Support\Cache\HtmlCachePathResolver;
 use Capell\HtmlCache\Support\Cache\HtmlCacheStore;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsJob;
 use Lorisleiva\Actions\Concerns\AsObject;
+use RuntimeException;
 
 /**
  * @method static bool run(string|CachedModelUrl $url, ?SiteDomain $siteDomain = null, bool $refresh = false, bool $allPorts = false, bool $prefenced = false)
@@ -55,6 +59,10 @@ final class ClearCachedUrlAction
 
         if (! resolve(HtmlCachePathResolver::class)->hasSafeKey($urlString)) {
             return false;
+        }
+
+        if (! resolve(HtmlCachePathResolver::class)->hasTrustedHost($urlString)) {
+            return $this->passOver($urlString);
         }
 
         $request = Request::create($urlString);
@@ -138,11 +146,37 @@ final class ClearCachedUrlAction
         $this->forget($cachedModelUrls);
 
         $domainResolved = $siteDomain instanceof SiteDomain && filled($siteDomain->domain);
-        if ($refresh && $domainResolved) {
+        if ($refresh && $domainResolved && $siteDomain->status) {
             VisitUrlAction::dispatch($urlString, $this->pageIdFor($cachedModelUrls));
         }
 
         return $domainResolved;
+    }
+
+    /**
+     * Nothing can be stored at a host the application refuses, such as that of a domain that was switched off, so its
+     * addresses must not keep the others from being cleared. Pages from before it was refused can still be there, and a
+     * web server would go on handing them out: all pages of that host go.
+     */
+    private function passOver(string $url): bool
+    {
+        $host = mb_strtolower((string) parse_url($url, PHP_URL_HOST));
+        $result = resolve(HtmlCacheStore::class)->deleteHosts(static fn (string $stored): bool => $stored === $host);
+
+        throw_unless($result->successful(), RuntimeException::class, sprintf('Unable to clear the pages of a host the application does not trust: %s', implode(', ', $result->failures())));
+
+        $forgotten = CachedModelUrl::forgetRows(CachedModelUrl::query()->where('url_hash', CachedModelUrl::hashUrl($url)));
+
+        if ($result->deletedDirectories !== [] || $forgotten > 0) {
+            // By its tag, not its address: a CDN may refuse a purge that names an address outside its zone.
+            PurgeEdgeCacheAction::dispatchAfterCommit(new EdgeCachePurgeData(tags: ['host-' . str_replace('.', '-', $host)]));
+        }
+
+        if (rescue(static fn (): bool => Cache::add('capell-html-cache:untrusted-host:' . hash('sha256', $host), true, CarbonImmutable::now()->addDay()), true, report: false)) {
+            Log::warning('HTML Cache passed over an address whose host the application does not trust.', ['host' => $host]);
+        }
+
+        return false;
     }
 
     /**
@@ -154,7 +188,7 @@ final class ClearCachedUrlAction
     private function forget(Collection $cachedModelUrls): void
     {
         foreach (array_chunk($cachedModelUrls->modelKeys(), self::ROWS_PER_QUERY) as $keys) {
-            CachedModelUrl::query()->whereKey($keys)->delete();
+            CachedModelUrl::forgetRows(CachedModelUrl::query()->whereKey($keys));
         }
     }
 

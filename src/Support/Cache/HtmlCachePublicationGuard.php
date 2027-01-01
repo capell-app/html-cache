@@ -133,7 +133,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
 
             return ! $answer instanceof Closure || $answer(true) === true;
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return false;
         }
@@ -165,7 +165,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
                     ? $builtUnder->validUntil
                     : null;
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return null;
         }
@@ -176,6 +176,26 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
         $token = $request->attributes->get(self::REQUEST_TOKEN_ATTRIBUTE);
 
         return is_string($token) ? $token : null;
+    }
+
+    /** The newest model withdrawal when this request began to be rendered, or null when nothing was noted then. */
+    public function withdrawalsBefore(Request $request): ?int
+    {
+        $sequence = explode('|', explode(self::STAMP_SEPARATOR, $this->token($request) ?? '', 2)[0], 4)[3] ?? null;
+
+        return is_numeric($sequence) ? (int) $sequence : null;
+    }
+
+    /** The newest model withdrawal there is now. */
+    public function withdrawalSequence(): int
+    {
+        if (! $this->withdrawalsInstalled()) {
+            return 0;
+        }
+
+        $sequence = HtmlCacheModelWithdrawal::query()->max('id');
+
+        return is_numeric($sequence) ? (int) $sequence : 0;
     }
 
     /**
@@ -199,7 +219,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
                 ]);
             });
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return null;
         }
@@ -260,7 +280,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
                 return $publish($permit);
             });
         } catch (Throwable $throwable) {
-            report($throwable);
+            UnwritableFolder::report($throwable);
 
             return false;
         }
@@ -363,6 +383,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
             foreach (array_unique($urlKeys) as $urlKey) {
                 $counters[$urlKey] = ($counters[$urlKey] ?? 0) + 1;
             }
+
             $this->writeUrlCounters($counters);
         });
     }
@@ -417,13 +438,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
             return false;
         }
 
-        foreach (array_chunk(array_values(array_unique($modelKeys)), self::MODEL_KEY_CHUNK) as $chunk) {
-            if (HtmlCacheModelWithdrawal::query()->whereIn('model_key', $chunk)->where('withdrawn_at', '>=', $since)->exists()) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(array_chunk(array_values(array_unique($modelKeys)), self::MODEL_KEY_CHUNK), fn ($chunk) => HtmlCacheModelWithdrawal::query()->whereIn('model_key', $chunk)->where('withdrawn_at', '>=', $since)->exists());
     }
 
     public function lockPath(): string
@@ -484,6 +499,20 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
         return 'html-cache:' . $this->lockPath();
     }
 
+    /**
+     * Whether any of the models was withdrawn after the render that noted this sequence began. Exact, and free of clocks.
+     *
+     * @param  list<string>  $modelKeys  see modelKey()
+     */
+    public function anyWithdrawnAfter(array $modelKeys, int $sequence): bool
+    {
+        if ($modelKeys === [] || ! $this->withdrawalsInstalled()) {
+            return false;
+        }
+
+        return array_any(array_chunk(array_values(array_unique($modelKeys)), self::MODEL_KEY_CHUNK), fn ($chunk) => HtmlCacheModelWithdrawal::query()->whereIn('model_key', $chunk)->where('id', '>', $sequence)->exists());
+    }
+
     /** Access Gate is optional, so its question is found by name. Null without it, or with a version that asks by itself. */
     private function askAccessGate(): ?Closure
     {
@@ -519,7 +548,7 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
             } catch (Throwable $throwable) {
                 // A site that cannot be loaded is a configuration fault to fix, so it is reported;
                 // the request keeps the all-sites stamp.
-                report($throwable);
+                UnwritableFolder::report($throwable);
 
                 $siteId = null;
             }
@@ -625,33 +654,6 @@ final class HtmlCachePublicationGuard implements PublicArtefactFence
 
             throw new RuntimeException('Unable to record the HTML cache URL withdrawal counters.');
         }
-    }
-
-    private function withdrawalSequence(): int
-    {
-        if (! $this->withdrawalsInstalled()) {
-            return 0;
-        }
-
-        $sequence = HtmlCacheModelWithdrawal::query()->max('id');
-
-        return is_numeric($sequence) ? (int) $sequence : 0;
-    }
-
-    /** @param list<string> $modelKeys */
-    private function anyWithdrawnAfter(array $modelKeys, int $sequence): bool
-    {
-        if ($modelKeys === [] || ! $this->withdrawalsInstalled()) {
-            return false;
-        }
-
-        foreach (array_chunk(array_values(array_unique($modelKeys)), self::MODEL_KEY_CHUNK) as $chunk) {
-            if (HtmlCacheModelWithdrawal::query()->whereIn('model_key', $chunk)->where('id', '>', $sequence)->exists()) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /** @param resource $handle */
